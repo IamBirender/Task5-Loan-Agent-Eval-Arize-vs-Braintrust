@@ -12,6 +12,9 @@ Usage:  python run_experiment.py 1                      # experiment 1, all 50 s
         python run_experiment.py 2                      # experiment 2
         python run_experiment.py 1 --sets set01 set02   # only some sets
         python run_experiment.py 1 --dry                # free wiring check: no AI model is called (steps 1-3 only)
+        python run_experiment.py 1 --skip-arize         # run Braintrust only
+        python run_experiment.py 1 --skip-braintrust    # run Arize only
+        python run_experiment.py 1 --skip-agents        # reuse saved agent answers
         python run_experiment.py 1 --summary            # only rebuild the combined summary
 """
 import argparse
@@ -34,6 +37,9 @@ ap.add_argument("--sets", nargs="*", help="only these sets (default: all sets of
 ap.add_argument("--dry", action="store_true", help="MODEL_PROVIDER=dryrun, steps 1-3 only: checks the wiring for free")
 ap.add_argument("--summary", action="store_true", help="only rebuild the combined summary from finished sets")
 ap.add_argument("--redo", action="store_true", help="run sets again even if they already have results")
+ap.add_argument("--skip-agents", action="store_true", help="reuse saved agent answers; requires existing agent_runs.jsonl when grading")
+ap.add_argument("--skip-arize", action="store_true", help="skip Arize scoring; ARIZE_SPACE_ID and ARIZE_API_KEY are not needed")
+ap.add_argument("--skip-braintrust", action="store_true", help="skip Braintrust scoring; BRAINTRUST_API_KEY is not needed")
 args = ap.parse_args()
 sets = args.sets or EXPERIMENTS[args.experiment]
 provider = "dryrun" if args.dry else models.PROVIDER
@@ -45,11 +51,26 @@ def folder(s):
 
 def run_set(s):
     env = {**os.environ, "CASE_SET": s, "PYTHONIOENCODING": "utf-8"}
-    steps = ["step1_get_data.py", "step2_check_answer_key.py", "step3_run_agents.py"]
+    steps = ["step1_get_data.py", "step2_check_answer_key.py"]
+    if not args.skip_agents:
+        steps.append("step3_run_agents.py")
     if args.dry:
         env["MODEL_PROVIDER"] = "dryrun"
     else:
-        steps += ["step4_score_arize.py", "step5_score_braintrust.py", "step6_build_results.py"]
+        graders = []
+        if not args.skip_arize:
+            graders.append("step4_score_arize.py")
+        if not args.skip_braintrust:
+            graders.append("step5_score_braintrust.py")
+        if args.skip_agents and graders:
+            saved_runs = folder(s) / "agent_runs.jsonl"
+            if not saved_runs.is_file() or not saved_runs.stat().st_size:
+                print(f"\nCannot skip agents for {s}: no saved answers at {saved_runs.relative_to(HERE)}. "
+                      "Run without --skip-agents first.")
+                sys.exit(1)
+        steps += graders
+        if graders:
+            steps.append("step6_build_results.py")
     for step in steps:
         t0 = time.time()
         log = folder(s) / f"{step.split('_')[0]}.log"

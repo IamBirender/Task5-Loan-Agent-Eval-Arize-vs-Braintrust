@@ -75,6 +75,14 @@ For each set the runner runs step 1 (data check), 2 (answer key check), 3 (agent
 again to continue**: finished sets are skipped and step 3 skips cases already answered. To run only some sets:
 `python run_experiment.py 1 --sets set01 set02`.
 
+Optional flags let you run only the stages you need:
+- `--skip-arize` skips Arize, so Arize credentials are not needed for that run.
+- `--skip-braintrust` skips Braintrust, so the Braintrust API key is not needed.
+- `--skip-agents` reuses saved answers in that set's `agent_runs.jsonl` instead of calling the model. The saved file must exist if either grader will run. Without this flag, step 3 automatically skips cases it has already answered.
+- Use `--redo` to revisit sets that already have a `summary.md`, for example `python run_experiment.py 1 --redo --skip-agents --skip-arize` to re-grade saved answers in Braintrust only.
+
+You can combine the flags. For example, `python run_experiment.py 1 --skip-arize --skip-braintrust` runs data checks and agent answering only, without either evaluation platform.
+
 **Step 6 - Results:**
 - one folder per set: `results/<provider>-<AGENT_VERSION>-set07/` (and `...-senior_unique/`) with `summary.md`, the filled
   spreadsheet and the step logs;
