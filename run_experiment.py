@@ -11,6 +11,7 @@ skipped, and step 3 skips the cases it already answered. At the end it writes re
 Usage:  python run_experiment.py 1                      # experiment 1, all 50 sets
         python run_experiment.py 2                      # experiment 2
         python run_experiment.py 1 --sets set01 set02   # only some sets
+        python run_experiment.py 1 --jobs 3             # run up to 3 sets at once
         python run_experiment.py 1 --dry                # free wiring check: no AI model is called (steps 1-3 only)
         python run_experiment.py 1 --skip-arize         # run Braintrust only
         python run_experiment.py 1 --skip-braintrust    # run Arize only
@@ -18,10 +19,12 @@ Usage:  python run_experiment.py 1                      # experiment 1, all 50 s
         python run_experiment.py 1 --summary            # only rebuild the combined summary
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import subprocess
 import sys
+from threading import Event
 import time
 from pathlib import Path
 
@@ -34,6 +37,7 @@ EXPERIMENTS = {"1": [f"set{n:02d}" for n in range(1, 51)], "2": ["senior_unique"
 ap = argparse.ArgumentParser()
 ap.add_argument("experiment", choices=sorted(EXPERIMENTS))
 ap.add_argument("--sets", nargs="*", help="only these sets (default: all sets of the experiment)")
+ap.add_argument("--jobs", type=int, default=1, help="maximum sets to run concurrently (default: 1)")
 ap.add_argument("--dry", action="store_true", help="MODEL_PROVIDER=dryrun, steps 1-3 only: checks the wiring for free")
 ap.add_argument("--summary", action="store_true", help="only rebuild the combined summary from finished sets")
 ap.add_argument("--redo", action="store_true", help="run sets again even if they already have results")
@@ -41,7 +45,9 @@ ap.add_argument("--skip-agents", action="store_true", help="reuse saved agent an
 ap.add_argument("--skip-arize", action="store_true", help="skip Arize scoring; ARIZE_SPACE_ID and ARIZE_API_KEY are not needed")
 ap.add_argument("--skip-braintrust", action="store_true", help="skip Braintrust scoring; BRAINTRUST_API_KEY is not needed")
 args = ap.parse_args()
-sets = args.sets or EXPERIMENTS[args.experiment]
+if args.jobs < 1:
+    ap.error("--jobs must be at least 1")
+sets = list(dict.fromkeys(args.sets or EXPERIMENTS[args.experiment]))
 provider = "dryrun" if args.dry else models.PROVIDER
 
 
@@ -49,29 +55,27 @@ def folder(s):
     return HERE / "results" / f"{provider}-{models.AGENT_VERSION}-{s}"
 
 
-def run_set(s):
-    env = {**os.environ, "CASE_SET": s, "PYTHONIOENCODING": "utf-8"}
+def steps_for_set():
     steps = ["step1_get_data.py", "step2_check_answer_key.py"]
     if not args.skip_agents:
         steps.append("step3_run_agents.py")
+    if not args.dry:
+        if not args.skip_arize:
+            steps.append("step4_score_arize.py")
+        if not args.skip_braintrust:
+            steps.append("step5_score_braintrust.py")
+        if not args.skip_arize or not args.skip_braintrust:
+            steps.append("step6_build_results.py")
+    return steps
+
+
+def run_steps(s, steps, stop_event):
+    env = {**os.environ, "CASE_SET": s, "PYTHONIOENCODING": "utf-8"}
     if args.dry:
         env["MODEL_PROVIDER"] = "dryrun"
-    else:
-        graders = []
-        if not args.skip_arize:
-            graders.append("step4_score_arize.py")
-        if not args.skip_braintrust:
-            graders.append("step5_score_braintrust.py")
-        if args.skip_agents and graders:
-            saved_runs = folder(s) / "agent_runs.jsonl"
-            if not saved_runs.is_file() or not saved_runs.stat().st_size:
-                print(f"\nCannot skip agents for {s}: no saved answers at {saved_runs.relative_to(HERE)}. "
-                      "Run without --skip-agents first.")
-                sys.exit(1)
-        steps += graders
-        if graders:
-            steps.append("step6_build_results.py")
     for step in steps:
+        if stop_event.is_set():
+            return False
         t0 = time.time()
         log = folder(s) / f"{step.split('_')[0]}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -79,8 +83,10 @@ def run_set(s):
             code = subprocess.run([sys.executable, step], cwd=HERE, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
         print(f"  {s} {step:30} {'ok' if code == 0 else 'FAILED'} ({time.time() - t0:.0f} s)", flush=True)
         if code != 0:
+            stop_event.set()
             print(f"\nStopped: {step} failed for {s}. Read {log.relative_to(HERE)}, fix the cause, then run the same command again.")
-            sys.exit(1)
+            return False
+    return True
 
 
 def summary():
@@ -111,11 +117,55 @@ def summary():
 
 
 if not args.summary:
-    print(f"Experiment {args.experiment}: {len(sets)} set(s), model {'none (dry run)' if args.dry else models.agent_model_name()}")
+    print(f"Experiment {args.experiment}: {len(sets)} set(s), model {'none (dry run)' if args.dry else models.agent_model_name()}"
+          + (f", up to {args.jobs} sets at once" if args.jobs > 1 else ""))
+    todo = []
     for s in sets:
         if not args.redo and not args.dry and (folder(s) / "summary.md").exists():
             print(f"  {s} already finished (results in {folder(s).relative_to(HERE)}) - skipped")
             continue
-        run_set(s)
+        todo.append(s)
+
+    has_graders = not args.dry and not (args.skip_arize and args.skip_braintrust)
+    if args.skip_agents and has_graders:
+        missing = [s for s in todo if not (folder(s) / "agent_runs.jsonl").is_file()
+                   or not (folder(s) / "agent_runs.jsonl").stat().st_size]
+        if missing:
+            print(f"\nCannot skip agents: missing saved answers for {', '.join(missing)}. "
+                  "Run without --skip-agents first.")
+            sys.exit(1)
+
+    stop_event = Event()
+    steps = steps_for_set()
+    if args.jobs == 1:
+        for s in todo:
+            if not run_steps(s, steps, stop_event):
+                sys.exit(1)
+    elif todo:
+        # step 1 may clone or check out the shared vendor repository, so do setup before workers start.
+        for s in todo:
+            if not run_steps(s, steps[:1], stop_event):
+                sys.exit(1)
+
+        failed = False
+        with ThreadPoolExecutor(max_workers=args.jobs) as executor:
+            futures = {executor.submit(run_steps, s, steps[1:], stop_event): s for s in todo}
+            for future in as_completed(futures):
+                if future.cancelled():
+                    continue
+                s = futures[future]
+                try:
+                    ok = future.result()
+                except Exception as exc:
+                    stop_event.set()
+                    print(f"\nWorker failed for {s}: {exc}")
+                    ok = False
+                if not ok:
+                    failed = True
+                    stop_event.set()
+                    for pending in futures:
+                        pending.cancel()
+        if failed:
+            sys.exit(1)
 if not args.dry:
     summary()

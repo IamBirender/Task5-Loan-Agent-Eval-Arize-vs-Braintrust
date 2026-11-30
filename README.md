@@ -76,6 +76,7 @@ again to continue**: finished sets are skipped and step 3 skips cases already an
 `python run_experiment.py 1 --sets set01 set02`.
 
 Optional flags let you run only the stages you need:
+- `--jobs N` runs up to N independent sets at once (default `1`, sequential). Setup checks run first; then each set runs in its own subprocess. Start with `--jobs 2` and increase cautiously because model and platform quotas can throttle concurrent requests. For example: `python run_experiment.py 1 --jobs 3`.
 - `--skip-arize` skips Arize, so Arize credentials are not needed for that run.
 - `--skip-braintrust` skips Braintrust, so the Braintrust API key is not needed.
 - `--skip-agents` reuses saved answers in that set's `agent_runs.jsonl` instead of calling the model. The saved file must exist if either grader will run. Without this flag, step 3 automatically skips cases it has already answered.
