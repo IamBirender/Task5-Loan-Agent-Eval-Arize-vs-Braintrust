@@ -4,6 +4,7 @@ What it does in Arize:
   1. Uploads the test cases (60 from the spreadsheet + our G9-G20 cases) as an Arize Dataset (once; reused after).
   2. Runs an Arize Experiment: for each case it hands Arize the saved answer from step 3, and Arize runs our
      4 evaluators (tool_check, facts_check, ai_judge, verdict) and stores every score with its reason.
+     The time spent grading that case is sent on the dataset input, next to the question, and on the experiment output.
   3. Optional --trace N: re-runs N cases live with Arize tracing on, so the agent's step-by-step trace
      (supervisor -> specialist -> tool) shows in the Arize project "loan-agents".
 Needs ARIZE_SPACE_ID and ARIZE_API_KEY in .env.
@@ -34,14 +35,6 @@ SAVED = runs.load()
 assert SAVED, "No saved answers. Run step3_run_agents.py first."
 DATASET = cases.dataset_name()   # e.g. loan-agent-test-cases-73, or loan-agent-test-cases-set07 for a case set
 
-# ---- 1. Dataset (Arize reserves the field name 'id', so the case id goes in 'case_id') ----
-if not any(d.name == DATASET for d in client.datasets.list(name=DATASET, space=SPACE).datasets):
-    client.datasets.create(name=DATASET, space=SPACE, examples=[
-        {"case_id": c["id"], "quality_gate": c["gate"], "agent": c["agent"], "method": c["method"], "input": c["input"],
-         "expected": c["expected"], "guidelines": json.dumps(c["guidelines"]), "expected_tools": json.dumps(c["expected_tools"]), "source": c["source"]}
-        for c in ALL.values()])
-    print(f"created Arize dataset {DATASET} ({len(ALL)} cases)")
-
 # ---- 2. Experiment: the task returns the saved answer; the evaluators grade it ----
 GRADES: dict = {}
 
@@ -58,10 +51,56 @@ def grades(row):
     return GRADES[cid]
 
 
+def example(c):
+    graded = GRADES.get(c["id"])
+    return {"case_id": c["id"], "quality_gate": c["gate"], "agent": c["agent"], "method": c["method"], "input": c["input"],
+            "grading_seconds": None if graded is None else graded["grading_seconds"],
+            "expected": c["expected"], "guidelines": json.dumps(c["guidelines"]), "expected_tools": json.dumps(c["expected_tools"]), "source": c["source"]}
+
+
+def _example_rows(listed):
+    examples = listed.get("examples") if isinstance(listed, dict) else getattr(listed, "examples", None)
+    if hasattr(examples, "to_dict"):
+        return examples.to_dict(orient="records")
+    rows = []
+    for ex in examples or []:
+        if isinstance(ex, dict):
+            rows.append(ex)
+        elif hasattr(ex, "model_dump"):
+            rows.append(ex.model_dump())
+        else:
+            rows.append({key: getattr(ex, key) for key in ("id", "example_id", "case_id") if hasattr(ex, key)})
+    return rows
+
+
+def sync_grading_seconds():
+    """Write this run's grading time onto the dataset rows Arize sends as inputs."""
+    try:
+        listed = client.datasets.list_examples(dataset=DATASET, space=SPACE, all=True)
+        updates = []
+        for row in _example_rows(listed):
+            cid = row.get("case_id")
+            example_id = row.get("id") or row.get("example_id")
+            graded = GRADES.get(cid)
+            if not example_id or graded is None:
+                continue
+            updates.append({"id": example_id, "grading_seconds": graded["grading_seconds"]})
+        if not updates:
+            print("Arize dataset rows had no case_id match; grading times are still on the experiment output")
+            return
+        for start in range(0, len(updates), 1000):
+            client.datasets.update_examples(dataset=DATASET, space=SPACE, examples=updates[start:start + 1000])
+        print(f"sent grading_seconds with {len(updates)} Arize inputs")
+    except Exception as e:
+        print(f"could not attach grading times to existing Arize inputs ({type(e).__name__}: {e}); they are still on the experiment output")
+
+
 def task(dataset_row):
     r = SAVED.get(dataset_row["case_id"], {"answer": "", "tool_calls": [], "error": "not run in step 3"})
+    graded = grades(dataset_row)
     return {"answer": r["answer"], "tools_used": [c["tool"] for c in r["tool_calls"]], "error": r["error"],
-            "seconds": r.get("seconds"), "tokens": r.get("tokens"), "est_cost_usd": r.get("est_cost_usd")}
+            "seconds": r.get("seconds"), "tokens": r.get("tokens"), "est_cost_usd": r.get("est_cost_usd"),
+            "grading_seconds": graded.get("grading_seconds")}
 
 
 def result(check, name):
@@ -94,8 +133,19 @@ def verdict(output, dataset_row):
     return EvaluationResult(score={"PASS": 1.0, "FAIL": 0.0}.get(v), label=v, explanation=f"case verdict {v}")
 
 
-subset = [cid for cid in ALL if cid in SAVED]
+# ---- 1. Dataset (Arize reserves the field name 'id', so the case id goes in 'case_id') ----
+# Grade first so grading_seconds is known before the dataset rows (the experiment inputs) are sent.
 t0 = time.time()
+for cid in SAVED:
+    if cid in ALL:
+        grades({"case_id": cid})
+if not any(d.name == DATASET for d in client.datasets.list(name=DATASET, space=SPACE).datasets):
+    client.datasets.create(name=DATASET, space=SPACE, examples=[example(c) for c in ALL.values()])
+    print(f"created Arize dataset {DATASET} ({len(ALL)} cases)")
+else:
+    sync_grading_seconds()
+
+subset = [cid for cid in ALL if cid in SAVED]
 experiment, df = client.experiments.run(
     name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
     dataset=DATASET, space=SPACE, task=task, evaluators=[tool_check, facts_check, policy_check, ai_judge, verdict], concurrency=1)

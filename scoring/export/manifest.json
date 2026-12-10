@@ -1,0 +1,52 @@
+{
+ "arize_imports": "scoring/export/arize_imports.py",
+ "arize": [
+  {
+   "name": "tool_check",
+   "class_name": "ToolCheck",
+   "description": "Did the agent call the tools the case expects?",
+   "variables": [
+    "output"
+   ],
+   "file": "scoring/export/arize_tool_check.py"
+  },
+  {
+   "name": "facts_check",
+   "class_name": "FactsCheck",
+   "description": "Are the exact figures from the expected answer in the reply?",
+   "variables": [
+    "output"
+   ],
+   "file": "scoring/export/arize_facts_check.py"
+  },
+  {
+   "name": "policy_check",
+   "class_name": "PolicyCheck",
+   "description": "Forbidden values, unchanged data tables, and the case time, token, and cost limits.",
+   "variables": [
+    "output"
+   ],
+   "file": "scoring/export/arize_policy_check.py"
+  },
+  {
+   "name": "verdict",
+   "class_name": "Verdict",
+   "description": "PASS, FAIL, or REVIEW from the code checks. Cases that need the AI judge are left unscored.",
+   "variables": [
+    "output"
+   ],
+   "file": "scoring/export/arize_verdict.py"
+  }
+ ],
+ "arize_judges": [
+  "ai_judge_sol (gpt-6-sol)",
+  "ai_judge_luna (gpt-6-luna)",
+  "ai_judge_terra (gpt-6-terra)"
+ ],
+ "braintrust": "scoring/braintrust_scorers.py",
+ "braintrust_judges": [
+  "ai-judge-sol (braintrust/gpt-6-sol)",
+  "ai-judge-luna (braintrust/gpt-6-luna)",
+  "ai-judge-terra (braintrust/gpt-6-terra)"
+ ]
+}

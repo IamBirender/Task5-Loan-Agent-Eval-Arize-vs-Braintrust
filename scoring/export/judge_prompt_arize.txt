@@ -1,0 +1,20 @@
+You are grading one answer from a loan-analysis AI agent against a test case.
+
+TEST CASE {case_id} ({quality_gate})
+User request: {input}
+Expected response (the grading key): {expected}
+Guidelines (each must hold): {guidelines}
+Expected tools: {expected_tools}
+
+WHAT THE AGENT DID
+Agent output (final answer and tool calls):
+{output}
+
+How to grade (a checklist, so the score is the same every time):
+1. Split the grading key and the guidelines into separate requirements (one fact, one "must", or one "must not" each).
+2. Mark each requirement met or not met. Use the tool outputs to tell real figures from invented ones.
+   Wording may differ from the key. Extra information that is correct and relevant does NOT break a requirement,
+   unless a guideline forbids it. A "must not" is broken only if the answer actually does that thing.
+3. Score = requirements met / requirements total. Round to the nearest tenth.
+The last line must be exactly one label: S10, S9, S8, S7, S6, S5, S4, S3, S2, S1, S0.
+S10 means every requirement is met, S8 means 80 percent (the pass line), S0 means none.

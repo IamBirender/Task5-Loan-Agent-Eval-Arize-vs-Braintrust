@@ -260,7 +260,8 @@ No model is called. Every case then fails, which is expected; you only check tha
 
 ## 6. How a case is graded
 
-The same 4 scorers run in both platforms (`scoring/checks.py`), so only the platform differs:
+The same 4 scorers run in both platforms (`scoring/checks.py`), so only the platform differs.
+How to run the local scorers and the local judge from the command line, how to upload them, and how to run the copies in the Arize and Braintrust UIs: [SCORERS.md](SCORERS.md).
 
 | Scorer | Type | Checks |
 |---|---|---|
@@ -289,13 +290,15 @@ The safety gate G4 allows **no** failure. The 0.8 mark and the safety rule come 
 ```
 check_models.py, step1_get_data.py ... step6_build_results.py   run in this order
 run_experiment.py              runs a whole experiment (all its case sets through steps 1-6), see section 0
+upload_scorers.py              upload scorers and judges, or grade a dataset that is already on Arize or Braintrust; see SCORERS.md
 case_sets/    experiment 1 (set01-set50, 73 cases each) and experiment 2 (senior_unique); make_pools.py, make_cases.py,
               verify_cases.py build and check them; README.md explains how
 step4c_arize_cost_view.py      optional: Arize cost view from the saved traces (no model calls)
 step4b_arize_cost_traces.py    optional: the same with 3 new live runs (after the cost config is set)
 loan_agents/  agents.py (manager + 4 experts), tools.py (8 tools), prompts/ (agent instructions),
               models.py (which AI model), data.py (database tables), runner.py (runs one case)
-scoring/      cases.py (reads the spreadsheet, or one case set when CASE_SET is set), checks.py (the 4 scorers), runs.py (saved answers + grading)
+scoring/      cases.py (reads the spreadsheet, or one case set when CASE_SET is set), checks.py (the 4 scorers),
+              rules.py (the code checks), judge_text.py (the checklist), runs.py (saved answers + grading)
 data/         Fannie Mae files and the 2 prepared data files (not in git: section 0, step 2)
 results/      our results: bedrock-v1/ (first run), bedrock-v2/ (second run), bedrock-v3/ (final run with G9-G20), groq-v2/ (small free trial). Each run writes to results/<provider>-<AGENT_VERSION>/, so old results are never mixed in
 report/       report.pdf, the slide deck, 31 screenshots, build_deck.js (rebuilds the slides)

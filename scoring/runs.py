@@ -1,5 +1,6 @@
 """Saved agent runs (from step 3) and the grading of one run. Steps 4 and 5 both use grade()."""
 import json
+import time
 
 from loan_agents import data, models
 
@@ -26,7 +27,11 @@ def load() -> dict:
 
 
 def grade(case: dict, run: dict) -> dict:
-    """All scores for one case: code checks, AI judge and the final PASS / FAIL / REVIEW."""
+    """All scores for one case: code checks, AI judge and the final PASS / FAIL / REVIEW.
+
+    grading_seconds is how long this grading took. Steps 4 and 5 send it with the case input.
+    """
+    started = time.perf_counter()
     answer, calls = run["answer"], run["tool_calls"]
     tool = checks.tool_check(case, calls)
     facts = checks.facts_check(case, answer)
@@ -37,7 +42,8 @@ def grade(case: dict, run: dict) -> dict:
         judged = checks.judge(case, answer, calls)
     verdict = "FAIL" if run["error"] else checks.case_verdict(case, tool, facts, judged, policy)
     return {"tool_check": tool, "facts_check": facts, "policy_check": policy, "ai_judge": judged, "verdict": verdict,
-            "seconds": run["seconds"], "tokens": run.get("tokens"), "est_cost_usd": run.get("est_cost_usd")}
+            "seconds": run["seconds"], "tokens": run.get("tokens"), "est_cost_usd": run.get("est_cost_usd"),
+            "grading_seconds": round(time.perf_counter() - started, 3)}
 
 
 def gate_table(graded: dict, all_cases: list[dict]) -> list[dict]:

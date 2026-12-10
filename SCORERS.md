@@ -1,0 +1,275 @@
+# Scorers and judges
+
+A **scorer** is a code check. A **judge** is the checklist model. Each one exists in two places:
+
+| | Where it runs | What you use it for |
+|---|---|---|
+| Local scorer | This folder, then the score is stored on the experiment | `tool_check`, `facts_check`, `policy_check`, `verdict` on the saved step 3 answers |
+| Local judge | This folder, using `JUDGE_PROVIDER` in `.env` | The checklist score and the written reason |
+| Platform scorer | Arize AX or Braintrust, after `upload` | The same code checks, started from the product |
+| Platform judge | Arize AX or Braintrust, after `upload` | The same checklist on GPT-6 Sol, Luna, or Terra |
+
+The pass line is **0.8**. A case **PASS**es when the code checks that apply are clean and, when the judge decides the case, the judge score is at least 0.8. Human-review cases are **REVIEW**. Safety gates G4, G12, and G13 allow no failure. Section 6 of the README is the short version of these rules.
+
+Step 3 must already have saved answers (`results/<provider>-<version>[-CASE_SET]/agent_runs.jsonl`).
+
+---
+
+## 1. Local scorers, from the command line
+
+The functions live in `scoring/rules.py`. `scoring/checks.py` re-exports them, and `scoring/runs.py` calls them for every saved answer.
+
+| Scorer | When it applies | Score |
+|---|---|---|
+| `tool_check` | The case lists expected tools, or a guideline forbids a tool call | Share of expected tools the agent called. 1.0 when a no-tool case called none |
+| `facts_check` | Method is Deterministic or Metric, and the expected answer has required figures | Share of those figures present in the reply |
+| `policy_check` | The case has a forbidden value, a forbidden pattern, a time / token / cost limit, or gate G4, G12, or G13 | 1.0 when every hard rule holds, 0.0 when one fails |
+| `verdict` | Every case | PASS, FAIL, or REVIEW |
+
+A check that does not apply is left empty. It is not a failure.
+
+Grade the saved answers and send the scores to the platforms. This creates the dataset the first time and reuses it after that.
+
+```
+python step4_score_arize.py
+python step5_score_braintrust.py
+```
+
+Grade a dataset that is already on the platforms. This leaves the dataset rows as they are. A name such as `loan-agent-test-cases-set07` selects that case set for the run. `loan-agent-test-cases-v1` uses the spreadsheet cases.
+
+```
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --arize
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust
+```
+
+Each case is matched by `case_id` to the local case, so `policy_check` still sees forbidden values and limits. The per-case grading time is sent with the experiment output. Braintrust also writes it onto the span input, next to the question.
+
+Local files:
+
+| File | Contents |
+|---|---|
+| `results/<provider>-<version>[-CASE_SET]/arize_scores.json` | Every local score, the judge reason, and the gate table |
+| `results/<provider>-<version>[-CASE_SET]/braintrust_scores.json` | The same for Braintrust |
+| `results/<...>/summary.md` | Built by `python step6_build_results.py` from those two files |
+
+---
+
+## 2. Local judge, from the command line
+
+`scoring/checks.py` builds the checklist in `scoring/judge_text.py` and sends it to `JUDGE_PROVIDER`. The model returns JSON. The score is the share of requirements marked met, rounded to two decimals, plus a short reason.
+
+| `JUDGE_PROVIDER` | Model |
+|---|---|
+| `bedrock` | Amazon Nova Pro, or `JUDGE_MODEL` |
+| `anthropic` | `claude-sonnet-5-5`, or `JUDGE_MODEL` |
+| `groq` | `qwen/qwen3.8-27b`, or `JUDGE_MODEL` |
+| `ollama` | `nemotron-3-super`, or `JUDGE_MODEL` |
+| `braintrust` | GPT-6 through the Braintrust gateway. `JUDGE_MODEL` is `sol`, `luna`, `terra`, or a full id such as `gpt-6-sol` |
+| `dryrun` | The judge is not called. Every judged case scores 0 |
+
+`python check_models.py` must print that both the agent model and the judge answered before a real grade.
+
+Steps 4 and 5 call this judge once per saved case and log the score under `ai_judge`. To grade with GPT-6 Sol, Luna, or Terra on a dataset that is already uploaded:
+
+```
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --judge sol
+```
+
+`luna` and `terra` are the other two. That command sets the judge to `braintrust/gpt-6-sol`, `braintrust/gpt-6-luna`, or `braintrust/gpt-6-terra` for this process. The gateway uses `BRAINTRUST_API_KEY`. The same choice can live in `.env`:
+
+```
+JUDGE_PROVIDER=braintrust
+JUDGE_MODEL=sol
+```
+
+The judge and the agents stay on different models. With `JUDGE_PROVIDER=braintrust`, the agents stay on `MODEL_PROVIDER`.
+
+---
+
+## 3. Local scores, in the product
+
+Steps 4 and 5, and `upload_scorers.py experiment`, write the local scores onto an experiment. The evaluator library stays empty until you upload.
+
+**Arize AX**
+
+1. Open the space.
+2. Go to **Datasets**.
+3. Open `loan-agent-test-cases-v1`, `loan-agent-test-cases-73`, or `loan-agent-test-cases-<case set>`.
+4. Open **Experiment Analysis** and the experiment from this run.
+5. Read `tool_check`, `facts_check`, `policy_check`, `ai_judge`, and `verdict`. Empty means that check did not apply. `ai_judge` includes the reason. `grading_seconds` is on the task output.
+
+Live agent steps, when you passed `--trace`, are under **Traces**, project `loan-agents`.
+
+**Braintrust**
+
+1. Open project **loan-agents**.
+2. Open **Experiments** and the experiment from this run.
+3. Read the same five scores. The judge reason is the `ai_judge` metadata.
+4. Open a row to see `grading_seconds` on the input, next to `question`.
+
+Live agent steps are under **Logs**.
+
+---
+
+## 4. Platform scorers, from the command line
+
+`python upload_scorers.py export` writes the Arize source to `scoring/export/` and leaves the Braintrust source in `scoring/braintrust_scorers.py`. Nothing is sent yet.
+
+```
+python upload_scorers.py upload
+python upload_scorers.py upload --arize
+python upload_scorers.py upload --braintrust
+```
+
+With no platform flag, upload sends both. Upload replaces an evaluator that already has the same name.
+
+| Check | Arize evaluator | Braintrust slug |
+|---|---|---|
+| Tool | `tool_check` | `tool-check` |
+| Facts | `facts_check` | `facts-check` |
+| Policy | `policy_check` | `policy-check` |
+| Verdict | `verdict` | `verdict` |
+
+Arize custom code needs an Enterprise space. The class source is `scoring/export/arize_<name>.py`. The imports box is `scoring/export/arize_imports.py`.
+
+Braintrust push needs the CLI extra, which uses `uv`:
+
+```
+pip install "braintrust[cli]"
+```
+
+Then `upload --braintrust` runs `python -m braintrust.cli push scoring/braintrust_scorers.py --if-exists replace` in project `loan-agents`.
+
+Run the pushed Braintrust code scorers from this folder, against a dataset that is already there:
+
+```
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --hosted
+```
+
+`--hosted` asks Braintrust to run `tool-check`, `facts-check`, and `policy-check`. The judge and the verdict still run in this process, so the verdict can use the checklist score. Add `--judge sol` when that judge should be GPT-6 Sol.
+
+Arize `experiments.run` always runs the scorers from this folder. The uploaded Arize evaluators run when you start them in the Arize UI.
+
+On a dataset that was uploaded by step 4 or step 5, forbidden values and limits are not columns. A platform `policy_check` then applies only to gates G4, G12, and G13 (the data-tables check). A platform `verdict` returns `needs_ai_judge` when the code checks do not decide the case. The local experiment path still loads the full case by `case_id`, so those fields are present there.
+
+---
+
+## 5. Platform scorers, in the product
+
+Upload first. Then the library shows the four checks.
+
+**Braintrust**
+
+1. Open project **loan-agents**.
+2. Open **Scorers**.
+3. Open `tool-check`, `facts-check`, `policy-check`, or `verdict`. The code is the function from `scoring/braintrust_scorers.py`.
+4. Start an experiment on a dataset that is already in the project: **Experiments → New**, choose `loan-agent-test-cases-...`, and add those scorers.
+5. The task output needs `answer` and `tool_calls` (or `tools_used`). `metadata` needs `quality_gate`, `method`, `guidelines`, and `expected_tools`. `expected` is the grading key.
+
+**Arize AX**
+
+1. Open **Evaluators**.
+2. Open `tool_check`, `facts_check`, `policy_check`, or `verdict`.
+3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. The mapped variable is `output`.
+4. Add the evaluator to a dataset experiment or an eval task.
+5. Map `output` to the task output. The row should also carry `case_id`, `quality_gate`, `method`, `input`, `expected`, `guidelines`, and `expected_tools`. `guidelines` and `expected_tools` may be JSON strings.
+
+A new version in either product is created by running `upload` again. That replaces the current version and keeps the same name.
+
+---
+
+## 6. Platform judges, from the command line
+
+The platform judge is the same checklist, with one difference: the product stores a label, so the model ends on `S0` through `S10`. `S10` is every requirement met. `S8` is 0.8, the pass line. `S0` is none. The prompts are `scoring/export/judge_prompt_braintrust.txt` and `scoring/export/judge_prompt_arize.txt`.
+
+`python upload_scorers.py upload` creates three judges, one model each.
+
+| | Sol | Luna | Terra |
+|---|---|---|---|
+| Braintrust slug | `ai-judge-sol` | `ai-judge-luna` | `ai-judge-terra` |
+| Braintrust model | `braintrust/gpt-6-sol` | `braintrust/gpt-6-luna` | `braintrust/gpt-6-terra` |
+| Arize evaluator | `ai_judge_sol` | `ai_judge_luna` | `ai_judge_terra` |
+| Arize model | `gpt-6-sol` | `gpt-6-luna` | `gpt-6-terra` |
+
+The Arize judges also need the OpenAI integration id for that space:
+
+```
+ARIZE_AI_INTEGRATION_ID=<id from Settings, AI Providers>
+```
+
+Without it, upload still sends the four code evaluators and prints that the judges were skipped.
+
+The command-line experiment keeps calling the judge in this process, including when `--hosted` runs the code scorers on Braintrust. `--judge sol` is how that process uses GPT-6 Sol. The saved Braintrust scorer `ai-judge-sol` is what a run started in the Braintrust UI uses.
+
+---
+
+## 7. Platform judges, in the product
+
+Upload with `ARIZE_AI_INTEGRATION_ID` set, and with the Braintrust CLI extra installed, before these steps.
+
+**Braintrust**
+
+1. Open project **loan-agents → Scorers**.
+2. Open `ai-judge-sol`, `ai-judge-luna`, or `ai-judge-terra`. The prompt is the checklist. The model is already set. Chain-of-thought is on. The choice scores are `S0` = 0.0 through `S10` = 1.0.
+3. **Experiments → New**. Choose the dataset `loan-agent-test-cases-...`.
+4. Add the judge. Add `tool-check`, `facts-check`, `policy-check`, and `verdict` on the same experiment when you want the code checks beside it.
+5. The prompt reads these fields:
+
+| Prompt field | Dataset field |
+|---|---|
+| `input.case_id`, `input.question` | dataset input |
+| `expected` | expected answer |
+| `output.answer`, `output.tool_calls` | task output |
+| `metadata.quality_gate`, `metadata.guidelines`, `metadata.expected_tools` | dataset metadata |
+
+**Arize AX**
+
+1. Open **Evaluators**.
+2. Open `ai_judge_sol`, `ai_judge_luna`, or `ai_judge_terra`. The template is the checklist. Explanations are on. The choices are `S0` through `S10`, and higher is better.
+3. Add it to a dataset experiment or an eval task.
+4. Map the template variables to the dataset columns and the task output:
+
+| Template variable | Map to |
+|---|---|
+| `{case_id}` | `case_id` |
+| `{quality_gate}` | `quality_gate` |
+| `{input}` | the question column `input` |
+| `{expected}` | `expected` |
+| `{guidelines}` | `guidelines` |
+| `{expected_tools}` | `expected_tools` |
+| `{output}` | the task output |
+
+5. Run the experiment from the dataset. The score column is `ai_judge_sol`, `ai_judge_luna`, or `ai_judge_terra`. `S8` and above is a pass.
+
+To change the prompt, edit `scoring/judge_text.py`, run `python upload_scorers.py export` to refresh the text files, then `python upload_scorers.py upload` to publish a new version.
+
+---
+
+## 8. Which command to run
+
+| Goal | Command |
+|---|---|
+| Grade saved answers and store local scores on both platforms | `python step4_score_arize.py` then `python step5_score_braintrust.py` |
+| Grade a dataset that is already there | `python upload_scorers.py experiment --dataset NAME` |
+| Use GPT-6 Sol, Luna, or Terra for that grade | add `--judge sol`, `--judge luna`, or `--judge terra` |
+| Put the code checks and the three judges into both products | `python upload_scorers.py upload` |
+| Run the pushed Braintrust code checks from this folder | add `--braintrust --hosted` to `experiment` |
+| See the local scores | the experiment in each product, and `arize_scores.json` / `braintrust_scores.json` |
+| See or re-run the platform copies | **Scorers** in Braintrust, **Evaluators** in Arize |
+
+---
+
+## 9. If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `No saved answers` | Run `python step3_run_agents.py` for this provider and case set |
+| Dataset was not found | The name must already exist. `experiment` does not create one. Step 4 or step 5 creates it |
+| No `case_id` overlap | The dataset and the local case set disagree. Use `--dataset loan-agent-test-cases-set07` for that set |
+| Arize code upload fails | The space needs Enterprise custom-code evaluators. The files in `scoring/export/` are still there |
+| Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space |
+| `braintrust push` asks for `uv` | `pip install "braintrust[cli]"` |
+| Platform `policy_check` is empty on most rows | Those dataset rows have no forbidden values or limits. Grade with `experiment` when those rules must run |
+| Platform `verdict` says `needs_ai_judge` | Add `ai-judge-sol` (or Luna or Terra) on that UI experiment, or grade with `experiment --judge sol` |
+| `check_models.py` fails on `JUDGE_PROVIDER=braintrust` | The gateway id is `braintrust/gpt-6-sol`, `braintrust/gpt-6-luna`, or `braintrust/gpt-6-terra`, and `BRAINTRUST_API_KEY` is set |

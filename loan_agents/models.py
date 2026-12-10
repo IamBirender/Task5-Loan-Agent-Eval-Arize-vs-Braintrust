@@ -10,6 +10,8 @@
 The judge is always a DIFFERENT model from the agents, so no model grades its own answers.
   JUDGE_PROVIDER=groq (default) with JUDGE_MODEL=qwen/qwen3.8-27b, JUDGE_PROVIDER=bedrock (Amazon Nova Pro),
   JUDGE_PROVIDER=anthropic (claude-sonnet-5-5, when the agents run on claude-opus-5-5) or JUDGE_PROVIDER=ollama.
+  JUDGE_PROVIDER=braintrust uses GPT-6 Sol, Luna, or Terra through the Braintrust gateway
+  (JUDGE_MODEL=sol, luna, terra, or a full id such as gpt-6-sol).
 """
 import os
 from pathlib import Path
@@ -22,6 +24,8 @@ load_dotenv(HERE.parent / ".env")   # then the project root .env (does not overw
 
 PROVIDER = os.getenv("MODEL_PROVIDER", "groq").lower()
 JUDGE_PROVIDER = os.getenv("JUDGE_PROVIDER", "groq").lower()
+# Same three ids as scoring/judge_text.py. Kept here so this module does not import scoring.
+PLATFORM_JUDGES = {"sol": "gpt-6-sol", "luna": "gpt-6-luna", "terra": "gpt-6-terra"}
 
 # Services that speak the OpenAI format: base address, key, default agent model, default judge model
 OPENAI_STYLE = {
@@ -36,8 +40,12 @@ AGENT_MODEL = os.getenv("AGENT_MODEL") or {"anthropic": os.getenv("CLAUDE_MODEL"
                                            "bedrock": BEDROCK_DEFAULTS[0], "dryrun": "none (dry run)"}.get(
     PROVIDER, OPENAI_STYLE.get(PROVIDER, ("", "", "unknown", ""))[2])
 AGENT_VERSION = os.getenv("AGENT_VERSION", "v3")   # v1 first sandbox run, v2 after the review fixes, v3 + G9-G20 cases
-JUDGE_MODEL = os.getenv("JUDGE_MODEL") or {"bedrock": BEDROCK_DEFAULTS[1], "anthropic": "claude-sonnet-5-5"}.get(
-    JUDGE_PROVIDER) or OPENAI_STYLE[JUDGE_PROVIDER][3]
+_asked = (os.getenv("JUDGE_MODEL") or "").strip()
+if JUDGE_PROVIDER == "braintrust":
+    JUDGE_MODEL = PLATFORM_JUDGES.get(_asked.lower(), _asked or PLATFORM_JUDGES["sol"])
+else:
+    JUDGE_MODEL = _asked or {"bedrock": BEDROCK_DEFAULTS[1], "anthropic": "claude-sonnet-5-5"}.get(
+        JUDGE_PROVIDER) or OPENAI_STYLE[JUDGE_PROVIDER][3]
 
 
 RUN_AGENTS: list = []   # every agent created during one test case (to add up their token usage)
@@ -79,6 +87,13 @@ def agent_model():
 
 def judge_complete(prompt: str) -> str:
     """Send one prompt to the judge model and return its text reply. Both Arize and Braintrust use it."""
+    if JUDGE_PROVIDER == "braintrust":
+        from openai import OpenAI
+        model = JUDGE_MODEL if "/" in JUDGE_MODEL else f"braintrust/{JUDGE_MODEL}"
+        reply = OpenAI(base_url=os.getenv("BRAINTRUST_GATEWAY_URL", "https://gateway.braintrust.dev"),
+                       api_key=os.environ["BRAINTRUST_API_KEY"]).chat.completions.create(
+            model=model, messages=[{"role": "user", "content": prompt}], max_completion_tokens=2000)
+        return reply.choices[0].message.content or ""
     if JUDGE_PROVIDER == "bedrock":
         import boto3
         reply = boto3.client("bedrock-runtime", region_name=BEDROCK_REGION).converse(

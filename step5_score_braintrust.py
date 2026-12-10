@@ -4,6 +4,7 @@ What it does in Braintrust (project "loan-agents"):
   1. Uploads the test cases (60 from the spreadsheet + our G9-G20 cases) as a Braintrust Dataset (re-running updates the same records, by case id).
   2. Runs a Braintrust Eval (an "experiment"): the task hands over the saved answer from step 3 and Braintrust
      runs the same 4 scorers as Arize (tool_check, facts_check, ai_judge, verdict).
+     The time spent grading that case is sent inside the input, next to the question.
   3. Optional --trace N: re-runs N cases live with Braintrust tracing on (OpenTelemetry), so the agent's
      step-by-step trace shows in the project's Logs.
 Needs BRAINTRUST_API_KEY in .env.
@@ -33,15 +34,6 @@ DATASET = cases.dataset_name()   # e.g. loan-agent-test-cases-73, or loan-agent-
 SAVED = runs.load()
 assert SAVED, "No saved answers. Run step3_run_agents.py first."
 
-# ---- 1. Dataset ----
-dataset = braintrust.init_dataset(project=PROJECT, name=DATASET)
-for c in ALL.values():
-    dataset.insert(id=c["id"], input={"case_id": c["id"], "question": c["input"]}, expected=c["expected"],
-                   metadata={"quality_gate": c["gate"], "agent": c["agent"], "method": c["method"],
-                             "guidelines": c["guidelines"], "expected_tools": c["expected_tools"]})
-dataset.flush()
-print(f"Braintrust dataset {DATASET}: {len(ALL)} cases")
-
 # ---- 2. Eval: the task returns the saved answer; the scorers grade it ----
 GRADES: dict = {}
 
@@ -55,15 +47,22 @@ def grades(inp):
 
 def task(inp, hooks=None):
     r = SAVED.get(inp["case_id"], {"answer": "", "tool_calls": [], "error": "not run in step 3"})
-    if hooks is not None and r.get("tokens") is not None:   # per-case time, tokens and cost from the saved run
+    graded = grades(inp)
+    sent_input = {**inp, "grading_seconds": graded.get("grading_seconds")}
+    if hooks is not None and getattr(hooks, "span", None) is not None:
         try:
-            hooks.span.log(metrics={"prompt_tokens": r["input_tokens"], "completion_tokens": r["output_tokens"],
-                                    "tokens": r["tokens"], "agent_seconds": r["seconds"]},
-                           metadata={"est_cost_usd": r.get("est_cost_usd"), "model": r.get("model")})
+            metrics = {"grading_seconds": graded.get("grading_seconds")}
+            if r.get("tokens") is not None:   # per-case time, tokens and cost from the saved run
+                metrics.update({"prompt_tokens": r["input_tokens"], "completion_tokens": r["output_tokens"],
+                                 "tokens": r["tokens"], "agent_seconds": r["seconds"]})
+            hooks.span.log(input=sent_input, metrics=metrics,
+                           metadata={"est_cost_usd": r.get("est_cost_usd"), "model": r.get("model"),
+                                     "grading_seconds": graded.get("grading_seconds")})
         except Exception:
             pass
     return {"answer": r["answer"], "tools_used": [c["tool"] for c in r["tool_calls"]], "error": r["error"],
-            "seconds": r.get("seconds"), "tokens": r.get("tokens"), "est_cost_usd": r.get("est_cost_usd")}
+            "seconds": r.get("seconds"), "tokens": r.get("tokens"), "est_cost_usd": r.get("est_cost_usd"),
+            "grading_seconds": graded.get("grading_seconds")}
 
 
 def as_score(name, check):
@@ -94,7 +93,23 @@ def verdict(input, output, expected, **_):
     return None if v == "REVIEW" else Score(name="verdict", score=1.0 if v == "PASS" else 0.0, metadata={"verdict": v})
 
 
+# ---- 1. Dataset ----
+# Grade first so grading_seconds is known before the input records are sent.
 t0 = time.time()
+for cid in SAVED:
+    if cid in ALL:
+        grades({"case_id": cid})
+dataset = braintrust.init_dataset(project=PROJECT, name=DATASET)
+for c in ALL.values():
+    graded = GRADES.get(c["id"])
+    dataset.insert(id=c["id"], input={"case_id": c["id"], "question": c["input"],
+                                      "grading_seconds": None if graded is None else graded["grading_seconds"]},
+                   expected=c["expected"],
+                   metadata={"quality_gate": c["gate"], "agent": c["agent"], "method": c["method"],
+                             "guidelines": c["guidelines"], "expected_tools": c["expected_tools"]})
+dataset.flush()
+print(f"Braintrust dataset {DATASET}: {len(ALL)} cases")
+
 result = braintrust.Eval(PROJECT, data=[r for r in dataset if r["input"]["case_id"] in SAVED], task=task,
                          scores=[tool_check, facts_check, policy_check, ai_judge, verdict], max_concurrency=1,
                          experiment_name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
