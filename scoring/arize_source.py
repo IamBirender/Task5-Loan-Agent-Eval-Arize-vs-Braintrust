@@ -3,6 +3,7 @@
 Arize keeps imports in a separate box from the class. The class calls the same
 functions as scoring.rules, pasted in so the platform sandbox does not need this repo.
 """
+import ast
 import inspect
 import re
 from pathlib import Path
@@ -84,8 +85,40 @@ def _rename_restricted(src: str) -> str:
     return src
 
 
+def _only_output_variable(src: str) -> str:
+    """Arize treats every named argument as a mapped variable. Keep output as the only one."""
+    tree = ast.parse(src)
+
+    class StarArgs(ast.NodeTransformer):
+        def visit_FunctionDef(self, node):
+            self.generic_visit(node)
+            if node.name == "evaluate":
+                return node
+            names = [arg.arg for arg in node.args.posonlyargs + node.args.args if arg.arg != "self"]
+            names += [arg.arg for arg in node.args.kwonlyargs]
+            rest = node.args.vararg.arg if node.args.vararg else None
+            node.args = ast.arguments(
+                posonlyargs=[], args=[], vararg=ast.arg(arg="_pieces"),
+                kwonlyargs=[], kw_defaults=[], defaults=[],
+            )
+            lines = ["_given = list(_pieces)"]
+            for index, name in enumerate(names):
+                lines.append(f"{name} = _given[{index}] if len(_given) > {index} else None")
+            if rest:
+                lines.append(f"{rest} = tuple(_given[{len(names)}:])")
+            unpack = ast.parse("\n".join(lines)).body
+            node.body = unpack + node.body
+            return node
+
+    tree = StarArgs().visit(tree)
+    ast.fix_missing_locations(tree)
+    return ast.unparse(tree)
+
+
 def code_for(class_name: str, function_name: str) -> str:
-    code = _rename_restricted(_without_compile(rules_body() + "\n" + helpers_body() + "\n" + class_body(class_name, function_name)))
+    code = _only_output_variable(_rename_restricted(_without_compile(
+        rules_body() + "\n" + helpers_body() + "\n" + class_body(class_name, function_name)
+    )))
     if "compile(" in code:
         raise RuntimeError("Arize code still calls compile()")
     return code
