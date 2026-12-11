@@ -294,7 +294,7 @@ The scores will not be copies of each other. The platform row does not carry for
 | `No saved answers` | Run `python step3_run_agents.py` for this provider and case set |
 | Dataset was not found | The name must already exist. `experiment` does not create one. Step 4 or step 5 creates it |
 | No `case_id` overlap | The dataset and the local case set disagree. Use `--dataset loan-agent-test-cases-set07` for that set |
-| Arize code upload fails | Read the printed SDK or REST body. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
+| Arize code upload fails | Read the printed SDK or REST body. `401 invalid API key` means `ARIZE_API_KEY` is not a User API Key from Settings → Account Settings → API Keys. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
 | Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space |
 | `braintrust push` asks for `uv` | `pip install "braintrust[cli]"` |
 | Platform `policy_check` is empty on most rows | Those dataset rows have no forbidden values or limits. Grade with `experiment` when those rules must run |

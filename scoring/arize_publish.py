@@ -37,6 +37,12 @@ def _payload(config: dict) -> dict:
     return data
 
 
+def _is_unauthorized(e: Exception) -> bool:
+    status = getattr(e, "status", None)
+    text = str(getattr(e, "body", "") or getattr(e, "data", "") or e).lower()
+    return status == 401 or "invalid api key" in text or "unauthorized" in text
+
+
 def _api_error(e: Exception) -> str:
     parts = [type(e).__name__]
     status = getattr(e, "status", None)
@@ -150,6 +156,12 @@ def _upload_code(client, space: str, name: str, description: str, config: dict, 
         return True
     except Exception as e:
         print(f"Arize SDK did not upload {name} ({_api_error(e)})")
+        if _is_unauthorized(e):
+            raise SystemExit(
+                "Arize rejected ARIZE_API_KEY. Use a User API Key from "
+                "app.arize.com -> Settings -> Account Settings -> API Keys. "
+                "A Space Settings tracing key returns 401 on evaluator upload."
+            )
     if existing is not None:
         evaluator_id = getattr(existing, "id", None) or name
         status, body = _rest_version_code(evaluator_id, commit_update, config)
