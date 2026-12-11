@@ -5,7 +5,7 @@ os.environ.setdefault("GRPC_DNS_RESOLVER", "native")
 from arize import ArizeClient
 from arize.evaluators.types import CustomCodeConfigRequest
 
-from .arize_source import EVALUATORS, IMPORTS, code_for
+from .arize_source import EVALUATORS, IMPORTS, VARIABLES, code_for
 from .judge_text import CHOICES, JUDGES, arize_prompt
 
 
@@ -24,7 +24,7 @@ def _exists(client, space: str, name: str) -> bool:
 
 def _config(name: str, code: str) -> CustomCodeConfigRequest:
     return CustomCodeConfigRequest(
-        type="CUSTOM", name=name, code=code, imports=IMPORTS, variables=["output"],
+        type="CUSTOM", name=name, code=code, imports=IMPORTS, variables=list(VARIABLES),
     )
 
 
@@ -94,7 +94,7 @@ def _publish_judges(client, space: str) -> None:
             llm_config=EvaluatorLlmConfigRequest(
                 ai_integration_id=integration,
                 model_name=model,
-                invocation_parameters={},
+                invocation_parameters={"temperature": 0},
                 provider_parameters={},
             ),
         )
