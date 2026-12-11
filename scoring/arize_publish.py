@@ -52,7 +52,9 @@ def publish() -> None:
                 print(f"updated Arize evaluator {name}")
                 continue
             print(f"Arize evaluator {name} was not uploaded ({type(e).__name__}: {e})")
-            print("Custom code evaluators need an Enterprise Arize space. The source is still in scoring/export/.")
+            if any(word in text for word in ("enterprise", "not enabled", "feature")):
+                print("Arize refused custom code on this space. The account can be Enterprise and still need custom code evaluators turned on for the space.")
+            print("The source is still in scoring/export/.")
     _publish_judges(client, space)
 
 
