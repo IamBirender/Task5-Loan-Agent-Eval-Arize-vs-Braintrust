@@ -43,7 +43,7 @@ python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --ariz
 python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust
 ```
 
-Each case is matched by `case_id` to the local case, so `policy_check` still sees forbidden values and limits. The per-case grading time is sent on the experiment (`grading_seconds` on the task output; Braintrust also writes it on the span input next to the question). It is not a dataset column.
+Each case is matched by `case_id` to the local case, so `policy_check` still sees forbidden values and limits. The per-case grading time is an experiment score named `grading_seconds` (also on the task output; Braintrust writes it on the span input next to the question). It is not a dataset column.
 
 The dataset itself only stores case fields:
 
@@ -112,7 +112,7 @@ Steps 4 and 5, and `upload_scorers.py experiment`, write the local scores onto a
 2. Go to **Datasets**.
 3. Open `loan-agent-test-cases-v1`, `loan-agent-test-cases-73`, or `loan-agent-test-cases-<case set>`.
 4. Open **Experiment Analysis** and the experiment from this run.
-5. Read `tool_check`, `facts_check`, `policy_check`, `ai_judge`, and `verdict`. Empty means that check did not apply. `ai_judge` includes the reason. `grading_seconds` is on the experiment task output.
+5. Read `tool_check`, `facts_check`, `policy_check`, `ai_judge`, `verdict`, and `grading_seconds`. Empty means that check did not apply. `ai_judge` includes the reason. `grading_seconds` is the eval column for how long that case took to grade.
 
 Live agent steps, when you passed `--trace`, are under **Traces**, project `loan-agents`.
 
@@ -120,8 +120,8 @@ Live agent steps, when you passed `--trace`, are under **Traces**, project `loan
 
 1. Open project **loan-agents**.
 2. Open **Experiments** and the experiment from this run.
-3. Read the same five scores. The judge reason is the `ai_judge` metadata.
-4. Open a row to see `grading_seconds` on the experiment input, next to `question`, and on the task output. It is not stored on the dataset.
+3. Read the same five scores plus `grading_seconds`. The judge reason is the `ai_judge` metadata.
+4. Open a row to see `grading_seconds` as a score, on the experiment input next to `question`, and on the task output. It is not stored on the dataset.
 
 Live agent steps are under **Logs**.
 
@@ -162,7 +162,7 @@ Run the pushed Braintrust code scorers from this folder, against a dataset that 
 python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol --hosted
 ```
 
-`--hosted` needs `--judge`. Braintrust then runs `tool-check`, `facts-check`, `policy-check`, `verdict`, and `ai-judge-luna` (or sol/terra). Arize replays the saved answers, then runs the uploaded `loan_*` code evaluators and `loan_ai_judge_luna`. Hosted scores go to `braintrust_hosted_scores.json` / `arize_hosted_scores.json`.
+`--hosted` needs `--judge`. Braintrust then runs `tool-check`, `facts-check`, `policy-check`, `verdict`, and `ai-judge-luna` (or sol/terra) inside the experiment task, so `grading_seconds` is a score on each row. Arize replays the saved answers, then runs the uploaded `loan_*` code evaluators and `loan_ai_judge_luna`. After those hosted tasks finish, `grading_seconds` is written onto each experiment row as an annotation (Arize hosted evals cannot run inside the replay task). Hosted scores go to `braintrust_hosted_scores.json` / `arize_hosted_scores.json`.
 
 ```
 python upload_scorers.py experiment --dataset loan-agent-test-cases-set02 --braintrust --judge luna --hosted
@@ -306,6 +306,7 @@ The scores will not be copies of each other. The platform row does not carry for
 | Grade that dataset on Braintrust with the uploaded scorers | the same command with `--braintrust --judge luna --hosted` |
 | Grade that dataset on Arize with the uploaded scorers | the same command with `--arize --judge luna --hosted` |
 | See the local scores | the experiment in each product, and `arize_scores.json` / `braintrust_scores.json` |
+| See per-case grading time | experiment score/eval `grading_seconds` (Braintrust also on the row input; hosted Arize is the annotation `grading_seconds`) |
 | See or re-run the platform copies | **Scorers** in Braintrust, **Evaluators** in Arize |
 
 ---

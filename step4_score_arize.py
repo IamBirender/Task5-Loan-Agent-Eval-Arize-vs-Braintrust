@@ -4,7 +4,7 @@ What it does in Arize:
   1. Uploads the test cases (60 from the spreadsheet + our G9-G20 cases) as an Arize Dataset (once; reused after).
   2. Runs an Arize Experiment: for each case it hands Arize the saved answer from step 3, and Arize runs our
      4 evaluators (tool_check, facts_check, ai_judge, verdict) and stores every score with its reason.
-     The time spent grading that case is sent on the experiment output.
+     The time spent grading that case is the experiment eval `grading_seconds`.
   3. Optional --trace N: re-runs N cases live with Arize tracing on, so the agent's step-by-step trace
      (supervisor -> specialist -> tool) shows in the Arize project "loan-agents".
 Needs ARIZE_SPACE_ID and ARIZE_API_KEY in .env.
@@ -89,6 +89,13 @@ def verdict(output, dataset_row):
     return EvaluationResult(score={"PASS": 1.0, "FAIL": 0.0}.get(v), label=v, explanation=f"case verdict {v}")
 
 
+def grading_seconds(output, dataset_row):
+    secs = runs.grading_seconds_of(output)
+    if secs is None:
+        return EvaluationResult(score=None, label="not_run", explanation="no grading time")
+    return EvaluationResult(score=secs, label=f"{secs}s", explanation="seconds spent grading this case")
+
+
 # ---- 1. Dataset (Arize reserves the field name 'id', so the case id goes in 'case_id') ----
 # Grade first so grading_seconds is on the experiment output. It is not a dataset column.
 t0 = time.time()
@@ -100,7 +107,7 @@ datasets.ensure_arize(client, SPACE, DATASET, list(ALL.values()))
 subset = [cid for cid in ALL if cid in SAVED]
 experiment, df = client.experiments.run(
     name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
-    dataset=DATASET, space=SPACE, task=task, evaluators=[tool_check, facts_check, policy_check, ai_judge, verdict], concurrency=1)
+    dataset=DATASET, space=SPACE, task=task, evaluators=[tool_check, facts_check, policy_check, ai_judge, verdict, grading_seconds], concurrency=1)
 seconds = round(time.time() - t0, 1)
 for cid in subset:  # make sure every saved case is graded even if Arize skipped one
     grades({"case_id": cid})

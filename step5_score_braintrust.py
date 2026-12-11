@@ -4,7 +4,7 @@ What it does in Braintrust (project "loan-agents"):
   1. Uploads the test cases (60 from the spreadsheet + our G9-G20 cases) as a Braintrust Dataset (re-running updates the same records, by case id).
   2. Runs a Braintrust Eval (an "experiment"): the task hands over the saved answer from step 3 and Braintrust
      runs the same 4 scorers as Arize (tool_check, facts_check, ai_judge, verdict).
-     The time spent grading that case is sent on the experiment input and output, not on the dataset.
+     The time spent grading that case is the experiment score `grading_seconds` (also on the input and output, not on the dataset).
   3. Optional --trace N: re-runs N cases live with Braintrust tracing on (OpenTelemetry), so the agent's
      step-by-step trace shows in the project's Logs.
 Needs BRAINTRUST_API_KEY in .env.
@@ -93,6 +93,13 @@ def verdict(input, output, expected, **_):
     return None if v == "REVIEW" else Score(name="verdict", score=1.0 if v == "PASS" else 0.0, metadata={"verdict": v})
 
 
+def grading_seconds(input, output, expected, **_):
+    secs = runs.grading_seconds_of(output)
+    if secs is None:
+        return None
+    return Score(name="grading_seconds", score=secs, metadata={"unit": "seconds"})
+
+
 # ---- 1. Dataset ----
 # Grade first so grading_seconds is on the experiment. Dataset rows are case fields only.
 t0 = time.time()
@@ -102,7 +109,7 @@ for cid in SAVED:
 dataset = datasets.ensure_braintrust(DATASET, list(ALL.values()))
 
 result = braintrust.Eval(PROJECT, data=[row for row in (datasets.braintrust_eval_row(r) for r in dataset) if row and row["input"]["case_id"] in SAVED], task=task,
-                         scores=[tool_check, facts_check, policy_check, ai_judge, verdict], max_concurrency=1,
+                         scores=[tool_check, facts_check, policy_check, ai_judge, verdict, grading_seconds], max_concurrency=1,
                          experiment_name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
                          metadata={"agent_model": models.agent_model_name(), "judge_model": models.JUDGE_MODEL})
 seconds = round(time.time() - t0, 1)

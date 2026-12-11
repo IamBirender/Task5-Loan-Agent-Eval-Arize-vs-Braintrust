@@ -15,6 +15,7 @@ import urllib.request
 os.environ.setdefault("GRPC_DNS_RESOLVER", "native")
 import braintrust
 from arize import ArizeClient
+from arize.annotation_configs.types import OptimizationDirection
 from arize.experiments.evaluators.types import EvaluationResult
 from arize.tasks.types import SpanEvaluatorInput, TaskType
 from braintrust import Score
@@ -239,7 +240,7 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
         cid = dataset_row.get("case_id")
         run = saved.get(cid, {"answer": "", "tool_calls": [], "error": "not run in step 3"})
         graded = {} if hosted else grade_one(cid)
-        return {
+        payload = {
             "answer": run.get("answer", ""),
             "tools_used": [c["tool"] for c in run.get("tool_calls") or []],
             "tool_calls": run.get("tool_calls") or [],
@@ -247,7 +248,6 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
             "seconds": run.get("seconds"),
             "tokens": run.get("tokens"),
             "est_cost_usd": run.get("est_cost_usd"),
-            "grading_seconds": None if hosted else graded.get("grading_seconds"),
             "metadata": {
                 "quality_gate": dataset_row.get("quality_gate"),
                 "method": dataset_row.get("method"),
@@ -256,6 +256,9 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
                 "expected": dataset_row.get("expected"),
             },
         }
+        if not hosted:
+            payload["grading_seconds"] = graded.get("grading_seconds")
+        return payload
 
     def tool_check(output, dataset_row):
         return result(grade_one(dataset_row.get("case_id"))["tool_check"], "tool_check")
@@ -280,6 +283,12 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
         label = grade_one(dataset_row.get("case_id"))["verdict"]
         return EvaluationResult(score={"PASS": 1.0, "FAIL": 0.0}.get(label), label=label, explanation=f"case verdict {label}")
 
+    def grading_seconds_eval(output, dataset_row):
+        secs = runs.grading_seconds_of(output)
+        if secs is None:
+            return EvaluationResult(score=None, label="not_run", explanation="no grading time")
+        return EvaluationResult(score=secs, label=f"{secs}s", explanation="seconds spent grading this case")
+
     judge_key = _judge_key()
     judge_name = f"loan_ai_judge_{judge_key}"
     started = time.time()
@@ -289,7 +298,7 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
     else:
         for cid in matched:
             grade_one(cid)
-        evaluators = [tool_check, facts_check, policy_check, ai_judge, verdict]
+        evaluators = [tool_check, facts_check, policy_check, ai_judge, verdict, grading_seconds_eval]
     experiment, _ = client.experiments.run(
         name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}{'-platform' if hosted else ''}",
         dataset=dataset,
@@ -301,6 +310,9 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
     hosted_runs = []
     if hosted:
         hosted_runs = _arize_hosted(client, space, dataset, experiment, judge_name)
+        _arize_write_grading_seconds(
+            client, space, dataset, getattr(experiment, "id", None) or experiment, hosted_runs
+        )
     seconds = round(time.time() - started, 1)
     table = [] if hosted else runs.gate_table(grades, list(all_cases.values()))
     _print_table(table)
@@ -391,6 +403,132 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
             "grading_seconds": elapsed,
         })
     return runs_out
+
+
+def _arize_run_seconds(run) -> float | None:
+    row = _flatten_example(run)
+    output = row.get("output")
+    if isinstance(output, str):
+        try:
+            output = json.loads(output)
+        except (TypeError, ValueError):
+            output = None
+    secs = runs.grading_seconds_of(output)
+    if secs is not None:
+        return secs
+    total = 0.0
+    found = False
+    for key, value in row.items():
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            continue
+        name = str(key).lower()
+        if name in {"latency", "token_count", "total_cost"}:
+            continue
+        if "grading_seconds" in name:
+            return float(value)
+        if name.startswith("eval.") and (
+            name.endswith(".latency") or "latency_ms" in name or name.endswith(".duration")
+        ):
+            found = True
+            number = float(value)
+            total += number / 1000.0 if number > 50 else number
+    if found:
+        return round(total, 3)
+    return None
+
+
+def _ensure_arize_grading_seconds_config(client, space: str) -> bool:
+    try:
+        found = client.annotation_configs.list(name="grading_seconds", space=space, limit=50)
+        for cfg in getattr(found, "annotation_configs", None) or []:
+            if getattr(cfg, "name", None) == "grading_seconds":
+                return True
+    except Exception as e:
+        print(f"could not list Arize annotation configs ({type(e).__name__}: {e})")
+    try:
+        client.annotation_configs.create_continuous(
+            name="grading_seconds",
+            space=space,
+            minimum_score=0,
+            maximum_score=10000,
+            optimization_direction=OptimizationDirection.MINIMIZE,
+        )
+        print("created Arize annotation config grading_seconds")
+        return True
+    except Exception as e:
+        print(f"could not create Arize annotation config grading_seconds ({type(e).__name__}: {e})")
+        return False
+
+
+def _arize_experiment_runs(listed) -> list:
+    raw = listed.get("experiment_runs") if isinstance(listed, dict) else getattr(listed, "experiment_runs", None)
+    if raw is None:
+        return []
+    if hasattr(raw, "to_dict"):
+        return raw.to_dict(orient="records")
+    return list(raw)
+
+
+def _arize_write_grading_seconds(client, space: str, dataset: str, experiment, hosted_runs: list[dict]) -> None:
+    """Write per-row grading_seconds onto the experiment after hosted CODE+TEMPLATE evals finish."""
+    if not _ensure_arize_grading_seconds_config(client, space):
+        print("Arize experiment grading_seconds was not written (annotation config grading_seconds is missing).")
+        return
+    try:
+        listed = client.experiments.list_runs(experiment=experiment, dataset=dataset, space=space, all=True)
+        runs_listed = _arize_experiment_runs(listed)
+    except Exception:
+        runs_listed = []
+        cursor = None
+        try:
+            for _ in range(40):
+                listed = client.experiments.list_runs(
+                    experiment=experiment, dataset=dataset, space=space, limit=500, cursor=cursor,
+                )
+                runs_listed.extend(_arize_experiment_runs(listed))
+                pagination = getattr(listed, "pagination", None)
+                cursor = getattr(pagination, "next_cursor", None) if pagination is not None else None
+                if not cursor:
+                    break
+        except Exception as e:
+            print(f"could not list Arize experiment runs ({type(e).__name__}: {e})")
+            return
+    n = len(runs_listed)
+    fallback = None
+    total = sum(job.get("grading_seconds") or 0 for job in hosted_runs)
+    if n and total > 0:
+        fallback = round(total / n, 3)
+    annotations = []
+    used_fallback = 0
+    for run in runs_listed:
+        run_id = getattr(run, "id", None)
+        if not run_id:
+            row = _flatten_example(run)
+            run_id = row.get("id")
+        if not run_id:
+            continue
+        secs = _arize_run_seconds(run)
+        if secs is None:
+            secs = fallback
+            used_fallback += 1
+        if secs is None:
+            continue
+        annotations.append({"record_id": run_id, "values": [{"name": "grading_seconds", "score": secs}]})
+    if not annotations:
+        print("Arize experiment grading_seconds was not written (no run ids).")
+        return
+    try:
+        client.experiments.annotate_runs(experiment=experiment, dataset=dataset, space=space, annotations=annotations)
+    except Exception as e:
+        print(f"could not write Arize grading_seconds onto the experiment ({type(e).__name__}: {e})")
+        return
+    if used_fallback:
+        print(
+            f"wrote grading_seconds on {len(annotations)} Arize experiment rows "
+            f"({used_fallback} used hosted batch time {total}s / {n} cases = {fallback}s)"
+        )
+    else:
+        print(f"wrote grading_seconds on {len(annotations)} Arize experiment rows")
 
 
 def _judge_key() -> str:
@@ -547,13 +685,19 @@ def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: b
         inner.__name__ = name
         return inner
 
+    def grading_seconds_score(input, output, expected, **_):
+        secs = runs.grading_seconds_of(output)
+        if secs is None:
+            return None
+        return Score(name="grading_seconds", score=secs, metadata={"unit": "seconds"})
+
     judge_model = f"braintrust/{models.PLATFORM_JUDGES[judge_key]}"
     if hosted:
         print(f"Braintrust is grading with its own scorers and {judge_model}")
         scores = [from_hosted("tool_check"), from_hosted("facts_check"), from_hosted("policy_check"),
-                  from_hosted("ai_judge"), from_hosted("verdict")]
+                  from_hosted("ai_judge"), from_hosted("verdict"), grading_seconds_score]
     else:
-        scores = [tool_check, facts_check, policy_check, ai_judge, verdict]
+        scores = [tool_check, facts_check, policy_check, ai_judge, verdict, grading_seconds_score]
 
     started = time.time()
     if not hosted:

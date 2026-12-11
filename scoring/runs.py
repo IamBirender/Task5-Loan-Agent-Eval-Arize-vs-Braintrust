@@ -46,6 +46,16 @@ def grade(case: dict, run: dict) -> dict:
             "grading_seconds": round(time.perf_counter() - started, 3)}
 
 
+def grading_seconds_of(output) -> float | None:
+    """Per-case grading time from a task output dict, or None if it was not recorded."""
+    if not isinstance(output, dict):
+        return None
+    secs = output.get("grading_seconds")
+    if isinstance(secs, bool) or not isinstance(secs, (int, float)):
+        return None
+    return float(secs)
+
+
 def gate_table(graded: dict, all_cases: list[dict]) -> list[dict]:
     """One row per quality gate: case results and the gate verdict."""
     rows = []
