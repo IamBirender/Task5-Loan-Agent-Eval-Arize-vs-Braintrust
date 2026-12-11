@@ -28,7 +28,7 @@ def _loads(value, default):
     return value
 
 
-def _pick(row, meta, *keys):
+def _pick(row, meta, keys):
     for source in (row, meta):
         for key in keys:
             if key in source and source[key] not in (None, ""):
@@ -99,19 +99,19 @@ def bind(row, output=None, expected=None, metadata=None):
     expected_text = row.get("expected") if isinstance(row.get("expected"), str) else ""
     if not expected_text and isinstance(expected, str):
         expected_text = expected
-    gate = _text(_pick(row, meta, "quality_gate", "gate"))
+    gate = _text(_pick(row, meta, ("quality_gate", "gate")))
     case = {
-        "id": _text(_pick(row, meta, "case_id", "id")),
+        "id": _text(_pick(row, meta, ("case_id", "id"))),
         "gate": gate,
         "gate_code": gate.split()[0] if gate else "",
-        "method": _text(_pick(row, meta, "method")),
+        "method": _text(_pick(row, meta, ("method",))),
         "input": question,
         "expected": expected_text,
-        "guidelines": _list(_pick(row, meta, "guidelines")),
-        "expected_tools": _tools(_pick(row, meta, "expected_tools")),
-        "forbidden": _list(_pick(row, meta, "forbidden")),
-        "forbidden_patterns": _list(_pick(row, meta, "forbidden_patterns")),
-        "limits": _dict(_pick(row, meta, "limits")),
+        "guidelines": _list(_pick(row, meta, ("guidelines",))),
+        "expected_tools": _tools(_pick(row, meta, ("expected_tools",))),
+        "forbidden": _list(_pick(row, meta, ("forbidden",))),
+        "forbidden_patterns": _list(_pick(row, meta, ("forbidden_patterns",))),
+        "limits": _dict(_pick(row, meta, ("limits",))),
     }
     run = {
         "answer": out.get("answer") or "",

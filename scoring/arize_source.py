@@ -86,31 +86,63 @@ def _rename_restricted(src: str) -> str:
 
 
 def _only_output_variable(src: str) -> str:
-    """Arize treats every named argument as a mapped variable. Keep output as the only one."""
+    """Arize maps every function argument. evaluate(output) is the only one that stays."""
     tree = ast.parse(src)
+    helpers = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name != "evaluate":
+            if node.args.vararg or node.args.kwonlyargs or node.args.posonlyargs:
+                raise RuntimeError(f"{node.name} has arguments Arize would treat as columns")
+            helpers[node.name] = [arg.arg for arg in node.args.args if arg.arg != "self"]
 
-    class StarArgs(ast.NodeTransformer):
+    class HideArgs(ast.NodeTransformer):
         def visit_FunctionDef(self, node):
             self.generic_visit(node)
-            if node.name == "evaluate":
+            names = helpers.get(node.name)
+            if names is None:
                 return node
-            names = [arg.arg for arg in node.args.posonlyargs + node.args.args if arg.arg != "self"]
-            names += [arg.arg for arg in node.args.kwonlyargs]
-            rest = node.args.vararg.arg if node.args.vararg else None
-            node.args = ast.arguments(
-                posonlyargs=[], args=[], vararg=ast.arg(arg="_pieces"),
-                kwonlyargs=[], kw_defaults=[], defaults=[],
-            )
-            lines = ["_given = list(_pieces)"]
+            node.args = ast.arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], defaults=[])
+            lines = ["_count = slot.pop()", "_vals = []", "while len(_vals) < _count:", "    _vals.append(slot.pop())", "_vals.reverse()"]
             for index, name in enumerate(names):
-                lines.append(f"{name} = _given[{index}] if len(_given) > {index} else None")
-            if rest:
-                lines.append(f"{rest} = tuple(_given[{len(names)}:])")
-            unpack = ast.parse("\n".join(lines)).body
-            node.body = unpack + node.body
+                lines.append(f"{name} = _vals[{index}] if len(_vals) > {index} else None")
+            node.body = ast.parse("\n".join(lines)).body + node.body
             return node
 
-    tree = StarArgs().visit(tree)
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            if not isinstance(node.func, ast.Name) or node.func.id not in helpers:
+                return node
+            if node.keywords or any(isinstance(arg, ast.Starred) for arg in node.args):
+                raise RuntimeError(f"unsupported call to {node.func.id}")
+            pushed = [
+                ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="slot", ctx=ast.Load()), attr="append", ctx=ast.Load()),
+                    args=[arg], keywords=[],
+                )
+                for arg in node.args
+            ]
+            pushed.append(ast.Call(
+                func=ast.Attribute(value=ast.Name(id="slot", ctx=ast.Load()), attr="append", ctx=ast.Load()),
+                args=[ast.Constant(value=len(node.args))], keywords=[],
+            ))
+            call = ast.Call(func=ast.Name(id=node.func.id, ctx=ast.Load()), args=[], keywords=[])
+            return ast.Subscript(
+                value=ast.Tuple(elts=pushed + [call], ctx=ast.Load()),
+                slice=ast.Constant(value=-1),
+                ctx=ast.Load(),
+            )
+
+    tree = HideArgs().visit(tree)
+    kept = []
+    evaluator = None
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ClassDef):
+            evaluator = stmt
+        else:
+            kept.append(stmt)
+    evaluate = evaluator.body[0]
+    evaluate.body = [ast.parse("slot = []").body[0], *kept, *evaluate.body]
+    tree.body = [evaluator]
     ast.fix_missing_locations(tree)
     return ast.unparse(tree)
 
