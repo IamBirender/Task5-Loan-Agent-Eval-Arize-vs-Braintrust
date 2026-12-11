@@ -62,12 +62,23 @@ def braintrust_eval_row(record: dict) -> dict | None:
 
 
 def ensure_arize(client, space: str, name: str, cases: list[dict]) -> None:
-    found = client.datasets.list(name=name, space=space)
-    names = [getattr(item, "name", None) for item in (getattr(found, "datasets", None) or [])]
-    if name in names:
-        return
-    client.datasets.create(name=name, space=space, examples=[arize_example(case) for case in cases])
-    print(f"created Arize dataset {name} ({len(cases)} cases)")
+    try:
+        found = client.datasets.list(name=name, space=space)
+        names = [getattr(item, "name", None) for item in (getattr(found, "datasets", None) or [])]
+        if name in names:
+            print(f"using existing Arize dataset {name}")
+            return
+    except Exception as e:
+        print(f"could not list Arize datasets ({type(e).__name__}: {e})")
+    try:
+        client.datasets.create(name=name, space=space, examples=[arize_example(case) for case in cases])
+        print(f"created Arize dataset {name} ({len(cases)} cases)")
+    except Exception as e:
+        text = f"{type(e).__name__}: {e}".lower()
+        if "exist" in text or "duplicate" in text or "409" in text or "already" in text:
+            print(f"using existing Arize dataset {name}")
+            return
+        raise
 
 
 def ensure_braintrust(name: str, cases: list[dict]):

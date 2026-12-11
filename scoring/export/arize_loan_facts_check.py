@@ -20,7 +20,7 @@ class LoanFactsCheck(CodeEvaluator):
             if not isinstance(meta, dict):
                 meta = {}
             packed = agent.get("metadata")
-            if not meta and isinstance(packed, dict):
+            if isinstance(packed, dict) and (not meta or "answer" in meta or "tools_used" in meta):
                 meta = packed
             expected_text = expected if isinstance(expected, str) else ""
             if not expected_text:

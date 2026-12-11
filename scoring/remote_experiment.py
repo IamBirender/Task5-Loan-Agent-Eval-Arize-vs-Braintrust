@@ -17,7 +17,7 @@ import braintrust
 from arize import ArizeClient
 from arize.annotation_configs.types import OptimizationDirection
 from arize.experiments.evaluators.types import EvaluationResult
-from arize.tasks.types import SpanEvaluatorInput, TaskType
+from arize.tasks.types import SpanEvaluatorInput, TaskEvaluatorInput, TaskType
 from braintrust import Score
 
 from loan_agents import data, models
@@ -237,7 +237,8 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
         )
 
     def task(dataset_row):
-        cid = dataset_row.get("case_id")
+        row = _flatten_example(dataset_row)
+        cid = row.get("case_id")
         run = saved.get(cid, {"answer": "", "tool_calls": [], "error": "not run in step 3"})
         graded = {} if hosted else grade_one(cid)
         payload = {
@@ -249,11 +250,11 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
             "tokens": run.get("tokens"),
             "est_cost_usd": run.get("est_cost_usd"),
             "metadata": {
-                "quality_gate": dataset_row.get("quality_gate"),
-                "method": dataset_row.get("method"),
-                "guidelines": dataset_row.get("guidelines"),
-                "expected_tools": dataset_row.get("expected_tools"),
-                "expected": dataset_row.get("expected"),
+                "quality_gate": row.get("quality_gate"),
+                "method": row.get("method"),
+                "guidelines": row.get("guidelines"),
+                "expected_tools": row.get("expected_tools"),
+                "expected": row.get("expected"),
             },
         }
         if not hosted:
@@ -283,12 +284,6 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
         label = grade_one(dataset_row.get("case_id"))["verdict"]
         return EvaluationResult(score={"PASS": 1.0, "FAIL": 0.0}.get(label), label=label, explanation=f"case verdict {label}")
 
-    def grading_seconds_eval(output, dataset_row):
-        secs = runs.grading_seconds_of(output)
-        if secs is None:
-            return EvaluationResult(score=None, label="not_run", explanation="no grading time")
-        return EvaluationResult(score=secs, label=f"{secs}s", explanation="seconds spent grading this case")
-
     judge_key = _judge_key()
     judge_name = f"loan_ai_judge_{judge_key}"
     started = time.time()
@@ -298,15 +293,22 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
     else:
         for cid in matched:
             grade_one(cid)
-        evaluators = [tool_check, facts_check, policy_check, ai_judge, verdict, grading_seconds_eval]
-    experiment, _ = client.experiments.run(
-        name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}{'-platform' if hosted else ''}",
-        dataset=dataset,
-        space=space,
-        task=task,
-        evaluators=evaluators,
-        concurrency=1,
+        evaluators = [tool_check, facts_check, policy_check, ai_judge, verdict]
+    experiment_name = (
+        f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}"
+        f"-{time.strftime('%Y%m%d-%H%M')}{'-platform' if hosted else ''}"
     )
+    try:
+        experiment, _ = client.experiments.run(
+            name=experiment_name,
+            dataset=dataset,
+            space=space,
+            task=task,
+            evaluators=evaluators,
+            concurrency=1,
+        )
+    except Exception as e:
+        raise SystemExit(f"Arize experiments.run failed ({type(e).__name__}: {e})") from e
     hosted_runs = []
     if hosted:
         hosted_runs = _arize_hosted(client, space, dataset, experiment, judge_name)
@@ -350,7 +352,11 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
     if not experiment_id:
         raise SystemExit("Arize did not return an experiment id, so the uploaded evaluators cannot run.")
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    code_maps = {"output": "attributes.output.value", "expected": "expected"}
+    code_maps = {
+        "output": "output",
+        "expected": "expected",
+        "metadata": "output",
+    }
     judge_maps = {
         "case_id": "case_id",
         "quality_gate": "quality_gate",
@@ -358,21 +364,25 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
         "expected": "expected",
         "guidelines": "guidelines",
         "expected_tools": "expected_tools",
-        "output": "attributes.output.value",
+        "output": "output",
     }
     jobs = [
         (
             TaskType.CODE_EVALUATION,
             f"loan-code-{stamp}",
             [
-                SpanEvaluatorInput(evaluator_id=_arize_evaluator_id(client, space, name), column_mappings=code_maps)
+                TaskEvaluatorInput(SpanEvaluatorInput(
+                    evaluator_id=_arize_evaluator_id(client, space, name), column_mappings=code_maps,
+                ))
                 for name, *_ in EVALUATORS
             ],
         ),
         (
             TaskType.TEMPLATE_EVALUATION,
             f"loan-judge-{stamp}",
-            [SpanEvaluatorInput(evaluator_id=_arize_evaluator_id(client, space, judge_name), column_mappings=judge_maps)],
+            [TaskEvaluatorInput(SpanEvaluatorInput(
+                evaluator_id=_arize_evaluator_id(client, space, judge_name), column_mappings=judge_maps,
+            ))],
         ),
     ]
     runs_out = []
@@ -391,9 +401,16 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
         finished = client.tasks.wait_for_run(run_id=run.id, timeout=3600)
         elapsed = round(time.perf_counter() - started, 3)
         status = str(getattr(finished, "status", ""))
-        print(f"Arize hosted {name} {status} in {elapsed}s")
+        reason = getattr(finished, "failure_reason", None)
+        print(
+            f"Arize hosted {name} {status} in {elapsed}s "
+            f"ok={getattr(finished, 'num_successes', None)} "
+            f"err={getattr(finished, 'num_errors', None)} "
+            f"skip={getattr(finished, 'num_skipped', None)}"
+            + (f" reason={reason}" if reason else "")
+        )
         if "FAIL" in status.upper():
-            raise SystemExit(f"Arize hosted evaluator task {name} failed ({status}).")
+            raise SystemExit(f"Arize hosted evaluator task {name} failed ({status}). {reason or ''}".strip())
         runs_out.append({
             "task": name,
             "task_id": task_id,
@@ -685,19 +702,13 @@ def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: b
         inner.__name__ = name
         return inner
 
-    def grading_seconds_score(input, output, expected, **_):
-        secs = runs.grading_seconds_of(output)
-        if secs is None:
-            return None
-        return Score(name="grading_seconds", score=secs, metadata={"unit": "seconds"})
-
     judge_model = f"braintrust/{models.PLATFORM_JUDGES[judge_key]}"
     if hosted:
         print(f"Braintrust is grading with its own scorers and {judge_model}")
         scores = [from_hosted("tool_check"), from_hosted("facts_check"), from_hosted("policy_check"),
-                  from_hosted("ai_judge"), from_hosted("verdict"), grading_seconds_score]
+                  from_hosted("ai_judge"), from_hosted("verdict")]
     else:
-        scores = [tool_check, facts_check, policy_check, ai_judge, verdict, grading_seconds_score]
+        scores = [tool_check, facts_check, policy_check, ai_judge, verdict]
 
     started = time.time()
     if not hosted:
