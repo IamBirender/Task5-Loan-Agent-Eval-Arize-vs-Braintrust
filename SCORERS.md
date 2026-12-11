@@ -171,9 +171,15 @@ Upload first. Then the library shows the four checks.
 
 1. Open **Evaluators**.
 2. Open `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, or `loan_verdict`.
-3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output` and `**kwargs`. Only `output` is a mapped variable.
+3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output`, `expected`, and `metadata` only.
 4. Add the evaluator to a dataset experiment or an eval task.
-5. Map `output` to the task output (`answer`, and `tool_calls` or `tools_used`). Do not map `kwargs`. The case fields are read from `dataset_row` when Arize passes it in `kwargs`.
+5. Map those three variables:
+
+| Variable | Map to |
+|---|---|
+| `output` | the task output (`answer`, and `tool_calls` or `tools_used`) |
+| `expected` | the expected-answer column |
+| `metadata` | the row metadata (`quality_gate`, `method`, `guidelines`, `expected_tools`) |
 
 A new version in either product is created by running `upload` again. That replaces the current version and keeps the same name.
 
@@ -229,12 +235,12 @@ Upload with `ARIZE_AI_INTEGRATION_ID` set, and with the Braintrust CLI extra ins
 1. Open **Evaluators**.
 2. Open `loan_ai_judge_sol`, `loan_ai_judge_luna`, or `loan_ai_judge_terra`. These are Decision Judge evaluators. GPT-6 Sol, Luna, and Terra are Decision Judge models. The question `grade` has choices `S0` through `S10`.
 3. Add it to a dataset experiment or an eval task.
-4. Map the state-template variables:
+4. Map the state-template variables. Decision Judge fills span attributes, so the placeholders are `{input.value}` and `{output.value}`:
 
 | Variable | Map to |
 |---|---|
-| `{input}` | the question column `input` |
-| `{output}` | the task output |
+| `{input.value}` | the question column `input` |
+| `{output.value}` | the task output |
 
 5. Run the experiment from the dataset. The score column is `eval.grade`. `S8` and above is a pass.
 
@@ -288,7 +294,7 @@ The scores will not be copies of each other. The platform row does not carry for
 | `No saved answers` | Run `python step3_run_agents.py` for this provider and case set |
 | Dataset was not found | The name must already exist. `experiment` does not create one. Step 4 or step 5 creates it |
 | No `case_id` overlap | The dataset and the local case set disagree. Use `--dataset loan-agent-test-cases-set07` for that set |
-| Arize code upload fails | The space needs Enterprise custom-code evaluators. The files in `scoring/export/` are still there |
+| Arize code upload fails | Read the printed SDK or REST body. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
 | Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space |
 | `braintrust push` asks for `uv` | `pip install "braintrust[cli]"` |
 | Platform `policy_check` is empty on most rows | Those dataset rows have no forbidden values or limits. Grade with `experiment` when those rules must run |

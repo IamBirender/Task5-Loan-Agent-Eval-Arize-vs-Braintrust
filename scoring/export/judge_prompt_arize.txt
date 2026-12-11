@@ -1,5 +1,5 @@
-User request: {input}
-Agent output: {output}
+User request: {input.value}
+Agent output: {output.value}
 
 How to grade (a checklist, so the score is the same every time):
 1. Split the grading key and the guidelines into separate requirements (one fact, one "must", or one "must not" each).

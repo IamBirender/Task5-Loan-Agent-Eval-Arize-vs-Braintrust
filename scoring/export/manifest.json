@@ -6,7 +6,9 @@
    "class_name": "LoanToolCheck",
    "description": "Did the agent call the tools the case expects?",
    "variables": [
-    "output"
+    "output",
+    "expected",
+    "metadata"
    ],
    "file": "scoring/export/arize_loan_tool_check.py"
   },
@@ -15,7 +17,9 @@
    "class_name": "LoanFactsCheck",
    "description": "Are the exact figures from the expected answer in the reply?",
    "variables": [
-    "output"
+    "output",
+    "expected",
+    "metadata"
    ],
    "file": "scoring/export/arize_loan_facts_check.py"
   },
@@ -24,7 +28,9 @@
    "class_name": "LoanPolicyCheck",
    "description": "Forbidden values, unchanged data tables, and the case time, token, and cost limits.",
    "variables": [
-    "output"
+    "output",
+    "expected",
+    "metadata"
    ],
    "file": "scoring/export/arize_loan_policy_check.py"
   },
@@ -33,7 +39,9 @@
    "class_name": "LoanVerdict",
    "description": "PASS, FAIL, or REVIEW from the code checks. Cases that need the AI judge are left unscored.",
    "variables": [
-    "output"
+    "output",
+    "expected",
+    "metadata"
    ],
    "file": "scoring/export/arize_loan_verdict.py"
   }

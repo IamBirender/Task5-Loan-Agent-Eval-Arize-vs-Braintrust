@@ -133,7 +133,7 @@ Agent's final answer:
 
 
 def arize_prompt() -> str:
-    return """User request: {input}
-Agent output: {output}
+    return """User request: {input.value}
+Agent output: {output.value}
 
 """ + _RULES + "\n" + _LABELS
