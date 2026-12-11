@@ -50,16 +50,50 @@ def model_id(name: str, gateway: bool = False) -> str:
     return raw
 
 
-def local_prompt(case: dict, answer: str, calls: list[dict]) -> str:
-    calls_txt = "\n".join(
+def _calls_text(calls: list[dict]) -> str:
+    return "\n".join(
         f"- {c['tool']} {json.dumps(c['args'], default=str)[:300]} -> {c['output'][:2000]}" for c in calls
     ) or "(none)"
+
+
+def same_prompt(case: dict, answer: str, calls: list[dict]) -> str:
+    """The platform checklist, filled in. Same rules and the same S0-S10 labels."""
+    return f"""You are grading one answer from a loan-analysis AI agent against a test case.
+
+TEST CASE {case["id"]} ({case["gate"]})
+User request: {case["input"]}
+Expected response (the grading key): {case["expected"]}
+Guidelines (each must hold): {"; ".join(case["guidelines"])}
+Expected tools: {", ".join(t["name"] for t in case["expected_tools"]) or "none"}
+
+WHAT THE AGENT DID
+Tool calls:
+{_calls_text(calls)}
+
+Agent's final answer:
+{answer[:8000]}
+
+""" + _RULES + "\n" + _LABELS
+
+
+def local_prompt(case: dict, answer: str, calls: list[dict]) -> str:
+    calls_txt = _calls_text(calls)
     return LOCAL_PROMPT.format(
         id=case["id"], gate=case["gate"], input=case["input"], expected=case["expected"],
         guidelines="; ".join(case["guidelines"]),
         expected_tools=", ".join(t["name"] for t in case["expected_tools"]) or "none",
         calls=calls_txt, answer=answer[:8000],
     )
+
+
+def parse_label(text: str) -> dict | None:
+    """Read the S0-S10 label the platform judge is scored on. The last label wins."""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    found = re.findall(r"\bS(10|[0-9])\b", text)
+    if not found:
+        return None
+    number = int(found[-1])
+    return {"score": number / 10, "label": f"S{number}", "reason": text.strip()[:400]}
 
 
 def parse_reply(text: str) -> dict | None:

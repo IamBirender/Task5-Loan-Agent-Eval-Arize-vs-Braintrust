@@ -144,10 +144,10 @@ Then `upload --braintrust` runs `python -m braintrust.cli push scoring/braintrus
 Run the pushed Braintrust code scorers from this folder, against a dataset that is already there:
 
 ```
-python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --hosted
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol --hosted
 ```
 
-`--hosted` asks Braintrust to run `tool-check`, `facts-check`, and `policy-check`. The judge and the verdict still run in this process, so the verdict can use the checklist score. Add `--judge sol` when that judge should be GPT-6 Sol.
+`--hosted` asks Braintrust to run `tool-check`, `facts-check`, `policy-check`, `verdict`, and the judge `ai-judge-sol` (or Luna or Terra, from `--judge`). The scores are written to `braintrust_hosted_scores.json`, so a local run of the same dataset is left in `braintrust_scores.json`.
 
 Arize `experiments.run` always runs the scorers from this folder. The uploaded Arize evaluators run when you start them in the Arize UI.
 
@@ -200,7 +200,7 @@ ARIZE_AI_INTEGRATION_ID=<id from Settings, AI Providers>
 
 Without it, upload still sends the four code evaluators and prints that the judges were skipped.
 
-The command-line experiment keeps calling the judge in this process, including when `--hosted` runs the code scorers on Braintrust. `--judge sol` is how that process uses GPT-6 Sol. The saved Braintrust scorer `ai-judge-sol` is what a run started in the Braintrust UI uses.
+`--judge sol` grades in this process with `braintrust/gpt-6-sol` and the same S0–S10 checklist the uploaded judge uses. `--judge sol --hosted` sends that grade to the uploaded Braintrust judge `ai-judge-sol` instead. Luna and Terra work the same way. The saved scorer is also what a run started in the Braintrust UI uses.
 
 ---
 
@@ -246,7 +246,30 @@ To change the prompt, edit `scoring/judge_text.py`, run `python upload_scorers.p
 
 ---
 
-## 8. Which command to run
+## 8. Compare local and platform on the same answers
+
+The agent answers stay the ones step 3 saved. Both grades use the same GPT-6 model and the same checklist. The code checks are the same functions. What changes is where they run.
+
+```
+python upload_scorers.py upload --braintrust
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol --hosted
+```
+
+| | Local command | Platform command |
+|---|---|---|
+| Judge model | `braintrust/gpt-6-sol` | `ai-judge-sol` on Braintrust, same model |
+| Code checks | run in this process, with the full local case | run on Braintrust, with the dataset row |
+| Scores file | `braintrust_scores.json` | `braintrust_hosted_scores.json` |
+| Experiment name | ends in `-local` | ends in `-platform` |
+
+Repeat with `--judge luna` and `--judge terra` for the other two models. Run one model at a time so each pair is the same model.
+
+On Arize the command-line experiment always grades in this process, with that same Sol, Luna, or Terra checklist. The platform copy is the UI evaluator `ai_judge_sol` (or `_luna`, `_terra`) on the same dataset. Map the columns in section 7. The code evaluators to add beside it are `tool_check`, `facts_check`, `policy_check`, and `verdict`.
+
+The scores will not be copies of each other. The platform row does not carry forbidden values or limits, so `policy_check` is empty on more cases there, and `verdict` is `needs_ai_judge` when the code checks do not decide. The judge score is a tenth (`S8` is 0.8) on both sides.
+
+## 9. Which command to run
 
 | Goal | Command |
 |---|---|
@@ -254,13 +277,13 @@ To change the prompt, edit `scoring/judge_text.py`, run `python upload_scorers.p
 | Grade a dataset that is already there | `python upload_scorers.py experiment --dataset NAME` |
 | Use GPT-6 Sol, Luna, or Terra for that grade | add `--judge sol`, `--judge luna`, or `--judge terra` |
 | Put the code checks and the three judges into both products | `python upload_scorers.py upload` |
-| Run the pushed Braintrust code checks from this folder | add `--braintrust --hosted` to `experiment` |
+| Grade that dataset on Braintrust with the same model | the same command with `--braintrust --judge sol --hosted` |
 | See the local scores | the experiment in each product, and `arize_scores.json` / `braintrust_scores.json` |
 | See or re-run the platform copies | **Scorers** in Braintrust, **Evaluators** in Arize |
 
 ---
 
-## 9. If something goes wrong
+## 10. If something goes wrong
 
 | What you see | What to do |
 |---|---|

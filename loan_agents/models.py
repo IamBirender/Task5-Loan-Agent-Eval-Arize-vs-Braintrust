@@ -40,9 +40,23 @@ AGENT_MODEL = os.getenv("AGENT_MODEL") or {"anthropic": os.getenv("CLAUDE_MODEL"
                                            "bedrock": BEDROCK_DEFAULTS[0], "dryrun": "none (dry run)"}.get(
     PROVIDER, OPENAI_STYLE.get(PROVIDER, ("", "", "unknown", ""))[2])
 AGENT_VERSION = os.getenv("AGENT_VERSION", "v3")   # v1 first sandbox run, v2 after the review fixes, v3 + G9-G20 cases
+
+
+def _gpt6_judge(raw: str) -> str | None:
+    """sol, luna, terra, or gpt-6-* means the Braintrust gateway model, not a Bedrock model."""
+    token = raw.strip().lower().split("/")[-1]
+    if token in PLATFORM_JUDGES:
+        return PLATFORM_JUDGES[token]
+    if token in PLATFORM_JUDGES.values():
+        return token
+    return None
+
+
 _asked = (os.getenv("JUDGE_MODEL") or "").strip()
-if JUDGE_PROVIDER == "braintrust":
-    JUDGE_MODEL = PLATFORM_JUDGES.get(_asked.lower(), _asked or PLATFORM_JUDGES["sol"])
+_gpt6 = _gpt6_judge(_asked)
+if JUDGE_PROVIDER == "braintrust" or _gpt6:
+    JUDGE_PROVIDER = "braintrust"
+    JUDGE_MODEL = _gpt6 or PLATFORM_JUDGES["sol"]
 else:
     JUDGE_MODEL = _asked or {"bedrock": BEDROCK_DEFAULTS[1], "anthropic": "claude-sonnet-5-5"}.get(
         JUDGE_PROVIDER) or OPENAI_STYLE[JUDGE_PROVIDER][3]

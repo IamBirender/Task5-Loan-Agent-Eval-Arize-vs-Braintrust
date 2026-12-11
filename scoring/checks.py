@@ -9,7 +9,7 @@ Thresholds come from the "Agent Validation Quality Gates" slide: AI judge >= 0.8
 """
 from loan_agents import models
 
-from .judge_text import local_prompt, parse_reply
+from .judge_text import local_prompt, parse_label, parse_reply, same_prompt
 from .rules import (  # re-exported: step 2 reads FACT, VERDICT, _norm and all_figures from this module
     FACT,
     VERDICT,
@@ -24,7 +24,9 @@ from .rules import (  # re-exported: step 2 reads FACT, VERDICT, _norm and all_f
 
 
 def judge(case: dict, answer: str, calls: list[dict]) -> dict:
-    prompt = local_prompt(case, answer, calls)
+    # GPT-6 Sol, Luna, and Terra use the same checklist and S0-S10 labels as the uploaded platform judges.
+    on_platform_model = models.JUDGE_PROVIDER == "braintrust"
+    prompt = same_prompt(case, answer, calls) if on_platform_model else local_prompt(case, answer, calls)
     text = ""
     for _attempt in range(3):
         try:
@@ -32,7 +34,7 @@ def judge(case: dict, answer: str, calls: list[dict]) -> dict:
         except Exception as e:   # e.g. throttling: try again, then give up with a reason instead of crashing the step
             text = f"judge call failed: {type(e).__name__}: {e}"
             continue
-        parsed = parse_reply(text)
+        parsed = parse_label(text) if on_platform_model else parse_reply(text)
         if parsed:
             return parsed
     return {"score": 0.0, "reason": f"judge reply could not be read: {text[:200]}"}

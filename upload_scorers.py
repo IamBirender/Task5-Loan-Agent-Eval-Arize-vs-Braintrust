@@ -14,9 +14,10 @@ upload   sends tool_check, facts_check, policy_check, verdict, and the checklist
 experiment
          grades the saved step 3 answers against that dataset and leaves its rows as they are.
          The local case is loaded by case_id, so policy and the judge see forbidden values and limits.
-         --judge sol, luna, or terra grades through the Braintrust gateway on that GPT-6 model.
-         --hosted tells Braintrust to call the pushed code scorers. The judge still runs in this process,
-         on the gateway model when --judge is set, so the verdict can use the checklist score.
+         --judge sol, luna, or terra uses that GPT-6 model. Without --hosted the judge runs here,
+         with the same S0-S10 checklist the platform judge uses. --hosted runs the code scorers and
+         that same judge on Braintrust (ai-judge-sol, ai-judge-luna, or ai-judge-terra).
+         The local result is braintrust_scores.json. The platform result is braintrust_hosted_scores.json.
          Arize experiments.run uses these local scorers. The uploaded Arize evaluators are what the Arize UI runs.
 
 With no platform flag, upload and experiment do both. A dataset named loan-agent-test-cases-set07
@@ -29,12 +30,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from scoring.arize_source import IMPORTS, write_export
 from scoring.judge_text import JUDGES, arize_prompt, braintrust_prompt
 
 ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
+load_dotenv(ROOT.parent / ".env")
 EXPORT = ROOT / "scoring" / "export"
 PREFIX = "loan-agent-test-cases-"
+
+
+def _need(*names: str) -> None:
+    missing = [name for name in names if not os.getenv(name)]
+    if missing:
+        raise SystemExit("Add " + ", ".join(missing) + " to .env in this folder, with no spaces around =.")
 
 
 def _platforms(args) -> tuple[bool, bool]:
@@ -86,10 +97,12 @@ def upload(args) -> None:
     export()
     arize, braintrust_on = _platforms(args)
     if arize:
+        _need("ARIZE_SPACE_ID", "ARIZE_API_KEY")
         from scoring.arize_publish import publish  # the Arize SDK is not needed for export
 
         publish()
     if braintrust_on:
+        _need("BRAINTRUST_API_KEY")
         _push_braintrust()
 
 
@@ -115,7 +128,7 @@ def main() -> None:
     ex.add_argument("--dataset", required=True)
     ex.add_argument("--arize", action="store_true")
     ex.add_argument("--braintrust", action="store_true")
-    ex.add_argument("--hosted", action="store_true", help="Braintrust runs the pushed code scorers; the judge still runs in this process")
+    ex.add_argument("--hosted", action="store_true", help="Braintrust runs the uploaded scorers and the same GPT-6 judge")
     ex.add_argument("--judge", choices=sorted(JUDGES), help="grade with this GPT-6 model through the Braintrust gateway")
     args = parser.parse_args()
     if args.command == "export":

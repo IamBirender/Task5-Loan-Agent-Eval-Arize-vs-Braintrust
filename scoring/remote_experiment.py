@@ -199,6 +199,43 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved) -> None:
     print(f"graded in Arize in {seconds}s")
 
 
+def _judge_key() -> str:
+    """The sol/luna/terra key for the judge model this process is using."""
+    current = models.JUDGE_MODEL
+    for key, model in models.PLATFORM_JUDGES.items():
+        if current in (key, model, f"braintrust/{model}"):
+            return key
+    return "sol"
+
+
+def _hosted_cases(result) -> dict:
+    """Scores returned by the platform scorers, one dict per case."""
+    cases_out = {}
+    for row in getattr(result, "results", None) or []:
+        inp = getattr(row, "input", None)
+        cid = inp.get("case_id") if isinstance(inp, dict) else None
+        scores = getattr(row, "scores", None) or {}
+        if not cid:
+            continue
+        judge_score = next((scores[name] for name in scores if str(name).startswith("ai_judge")), None)
+        verdict_score = scores.get("verdict")
+        if verdict_score is None:
+            verdict = "NOT RUN"
+        elif verdict_score >= 0.8:
+            verdict = "PASS"
+        else:
+            verdict = "FAIL"
+        cases_out[cid] = {
+            "tool_check": {"score": scores.get("tool_check")},
+            "facts_check": {"score": scores.get("facts_check")},
+            "policy_check": {"score": scores.get("policy_check")},
+            "ai_judge": {"score": judge_score, "reason": "platform judge"},
+            "verdict": verdict,
+            "scores": dict(scores),
+        }
+    return cases_out
+
+
 def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: bool) -> None:
     if not os.getenv("BRAINTRUST_API_KEY"):
         raise SystemExit("Add BRAINTRUST_API_KEY to .env.")
@@ -215,7 +252,7 @@ def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: b
 
     def task(inp, hooks=None):
         run = saved.get(inp["case_id"], {"answer": "", "tool_calls": [], "error": "not run in step 3"})
-        graded = grade_one(inp["case_id"])
+        graded = {} if hosted else grade_one(inp["case_id"])
         sent_input = {**inp, "grading_seconds": graded.get("grading_seconds")}
         if hooks is not None and getattr(hooks, "span", None) is not None:
             try:
@@ -270,37 +307,46 @@ def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: b
             return None
         return Score(name="verdict", score=1.0 if label == "PASS" else 0.0, metadata={"verdict": label})
 
+    judge_key = _judge_key()
+    judge_model = f"braintrust/{models.PLATFORM_JUDGES[judge_key]}"
     if hosted:
+        print(f"Braintrust is grading with its own scorers and {judge_model}")
         scores = [
             braintrust.init_function(PROJECT, "tool-check"),
             braintrust.init_function(PROJECT, "facts-check"),
             braintrust.init_function(PROJECT, "policy-check"),
-            ai_judge,
-            verdict,
+            braintrust.init_function(PROJECT, f"ai-judge-{judge_key}"),
+            braintrust.init_function(PROJECT, "verdict"),
         ]
     else:
         scores = [tool_check, facts_check, policy_check, ai_judge, verdict]
 
     started = time.time()
-    for record in rows:
-        grade_one(record["input"]["case_id"])
+    if not hosted:
+        for record in rows:
+            grade_one(record["input"]["case_id"])
     result = braintrust.Eval(
         PROJECT,
         data=rows,
         task=task,
         scores=scores,
         max_concurrency=1,
-        experiment_name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
-        metadata={"agent_model": models.agent_model_name(), "judge_model": models.JUDGE_MODEL, "dataset": dataset_name},
+        experiment_name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}-{'platform' if hosted else 'local'}",
+        metadata={"agent_model": models.agent_model_name(), "judge_model": judge_model if hosted else models.JUDGE_MODEL,
+                  "dataset": dataset_name, "graded_by": "platform" if hosted else "local"},
     )
     seconds = round(time.time() - started, 1)
-    table = runs.gate_table(grades, list(all_cases.values()))
-    _print_table(table)
     summary = getattr(result, "summary", None)
-    _write("braintrust_scores.json", {
+    if hosted:
+        grades = _hosted_cases(result)
+    counted = {cid: row for cid, row in grades.items() if row.get("verdict") != "NOT RUN"}
+    table = runs.gate_table(counted, list(all_cases.values())) if counted else []
+    _print_table(table)
+    _write("braintrust_hosted_scores.json" if hosted else "braintrust_scores.json", {
         "platform": "Braintrust",
+        "graded_by": "platform" if hosted else "local",
         "model": models.agent_model_name(),
-        "judge": models.JUDGE_MODEL,
+        "judge": judge_model if hosted else models.JUDGE_MODEL,
         "experiment_url": getattr(summary, "experiment_url", None),
         "dataset": dataset_name,
         "grading_seconds": seconds,
