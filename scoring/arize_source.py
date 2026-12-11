@@ -4,6 +4,7 @@ Arize keeps imports in a separate box from the class. The class calls the same
 functions as scoring.rules, pasted in so the platform sandbox does not need this repo.
 """
 import inspect
+import re
 from pathlib import Path
 
 from . import platform
@@ -28,13 +29,38 @@ _HELPERS = (
 )
 
 
+def _without_compile(src: str) -> str:
+    """Arize rejects source that calls compile(). Keep the same patterns as plain strings."""
+    lines = []
+    for line in src.splitlines():
+        if "re.compile(" not in line:
+            lines.append(line)
+            continue
+        left, right = line.split("re.compile(", 1)
+        expr = right[:-1] if right.endswith(")") else right
+        if expr.endswith(", re.I"):
+            expr = expr[: -len(", re.I")]
+        lines.append(f"{left}{expr}")
+    src = "\n".join(lines)
+    src = src.replace("FACT.findall(", "re.findall(FACT, ")
+    src = src.replace("VERDICT.findall(", "re.findall(VERDICT, ")
+    src = src.replace("NOT_REQUIRED.search(", "re.search(NOT_REQUIRED, ")
+    src = src.replace("NEGATION.search(", "re.search(NEGATION, ")
+    src = src.replace("if not re.search(NOT_REQUIRED, s)", "if not re.search(NOT_REQUIRED, s, re.I)")
+    src = src.replace(
+        'if not re.search(NEGATION, run["answer"][max(0, m.start() - 25): m.start()])',
+        'if not re.search(NEGATION, run["answer"][max(0, m.start() - 25): m.start()], re.I)',
+    )
+    return src
+
+
 def rules_body() -> str:
     lines = []
     for line in (HERE / "rules.py").read_text(encoding="utf-8").splitlines():
         if line.startswith("import ") or line.startswith("from "):
             continue
         lines.append(line)
-    return "\n".join(lines).strip() + "\n"
+    return _without_compile("\n".join(lines)).strip() + "\n"
 
 
 def helpers_body() -> str:
@@ -51,8 +77,18 @@ def class_body(class_name: str, function_name: str) -> str:
     )
 
 
+def _rename_restricted(src: str) -> str:
+    """Arize rejects the variable names run and calls."""
+    src = re.sub(r"\bcalls\b", "tool_calls", src)
+    src = re.sub(r"\brun\b", "agent_run", src)
+    return src
+
+
 def code_for(class_name: str, function_name: str) -> str:
-    return rules_body() + "\n" + helpers_body() + "\n" + class_body(class_name, function_name)
+    code = _rename_restricted(_without_compile(rules_body() + "\n" + helpers_body() + "\n" + class_body(class_name, function_name)))
+    if "compile(" in code:
+        raise RuntimeError("Arize code still calls compile()")
+    return code
 
 
 def write_export(folder: Path) -> list[dict]:

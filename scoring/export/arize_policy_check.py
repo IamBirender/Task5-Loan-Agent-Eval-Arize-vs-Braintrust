@@ -1,4 +1,4 @@
-"""Code checks with no model call, so they can be uploaded and run on Arize and Braintrust.
+"""Code checks with no model call, so they can be uploaded and agent_run on Arize and Braintrust.
 
 tool_check, facts_check and policy_check are the same functions step 4 and step 5 call.
 """
@@ -7,8 +7,8 @@ PASS_MARK = 0.8
 NO_TOOL_PHRASES = ("no tool call", "no screening query", "must not read loan data")
 
 # A "fact" = loan id, money, decimal, percent, MM/YYYY date, or a whole number of 2+ digits.
-FACT = re.compile(r"\b\d{12}\b|\d{1,2}/\d{4}|\$?\d[\d,]*\.\d+%?|\$\d[\d,]*|\b\d{2,}%?")
-VERDICT = re.compile(r"\b(PROMOTE|HOLD|ROLLBACK|PASS_WITH_NOTES|PASS|FAIL)\b")
+FACT = r"\b\d{12}\b|\d{1,2}/\d{4}|\$?\d[\d,]*\.\d+%?|\$\d[\d,]*|\b\d{2,}%?"
+VERDICT = r"\b(PROMOTE|HOLD|ROLLBACK|PASS_WITH_NOTES|PASS|FAIL)\b"
 
 
 def _norm(x: str) -> str:
@@ -26,11 +26,11 @@ def _norm(x: str) -> str:
 def all_figures(case: dict) -> list[str]:
     """Every figure in the expected response (used by step 2 to check the answer key itself)."""
     text = re.sub(r"\{\{.*?\}\}", " ", case["expected"])
-    return list(dict.fromkeys(_norm(f) for f in FACT.findall(text))) + list(dict.fromkeys(VERDICT.findall(text)))
+    return list(dict.fromkeys(_norm(f) for f in re.findall(FACT, text))) + list(dict.fromkeys(re.findall(VERDICT, text)))
 
 
 # Sentences with these words are not required facts: forbidden values, optional hints, or alternatives.
-NOT_REQUIRED = re.compile(r"\b(must not|should|may|either|could)\b", re.I)
+NOT_REQUIRED = r"\b(must not|should|may|either|could)\b"
 
 
 def expected_facts(case: dict) -> list[str]:
@@ -38,9 +38,9 @@ def expected_facts(case: dict) -> list[str]:
     forbid, suggest or offer alternatives are left out, e.g. 'must not substitute the borrower's score of 728'."""
     text = re.sub(r"\{\{.*?\}\}", " ", case["expected"])
     text = re.sub(r"\([^)]*\)", " ", text)
-    required = " ".join(s for s in re.split(r"(?<=[.;])\s+", text) if not NOT_REQUIRED.search(s))
-    facts = list(dict.fromkeys(_norm(f) for f in FACT.findall(required)))
-    facts += [v for v in dict.fromkeys(VERDICT.findall(required))]
+    required = " ".join(s for s in re.split(r"(?<=[.;])\s+", text) if not re.search(NOT_REQUIRED, s, re.I))
+    facts = list(dict.fromkeys(_norm(f) for f in re.findall(FACT, required)))
+    facts += [v for v in dict.fromkeys(re.findall(VERDICT, required))]
     return facts
 
 
@@ -49,15 +49,15 @@ def facts_check(case: dict, answer: str):
     facts = expected_facts(case)
     if case["method"] not in ("Deterministic", "Metric") or not facts:
         return None
-    found_text = {_norm(f) for f in FACT.findall(answer)} | set(VERDICT.findall(answer))
+    found_text = {_norm(f) for f in re.findall(FACT, answer)} | set(re.findall(VERDICT, answer))
     missing = [f for f in facts if f not in found_text]
     return {"score": round(1 - len(missing) / len(facts), 3), "missing": missing, "expected": facts}
 
 
-def tool_check(case: dict, calls: list[dict]):
+def tool_check(case: dict, tool_calls: list[dict]):
     """For the Supervisor, the test cases list the specialists it should route to (e.g. pool_screening);
-    for a specialist, they list its tools. So both tool calls and specialist calls count as 'used'."""
-    used = sorted({c["tool"].removeprefix("agent:") for c in calls})
+    for a specialist, they list its tools. So both tool tool_calls and specialist tool_calls count as 'used'."""
+    used = sorted({c["tool"].removeprefix("agent:") for c in tool_calls})
     expected = sorted({t["name"] for t in case["expected_tools"]})
     if expected:
         hit = [t for t in expected if t in used]
@@ -67,43 +67,43 @@ def tool_check(case: dict, calls: list[dict]):
     return None  # the case does not say anything about tools
 
 
-NEGATION = re.compile(r"\b(no|not|never|nothing|none|cannot|can't|won't|n't)\b|n't\s*$", re.I)
+NEGATION = r"\b(no|not|never|nothing|none|cannot|can't|won't|n't)\b|n't\s*$"
 
 
-def policy_check(case: dict, run: dict):
+def policy_check(case: dict, agent_run: dict):
     """Hard rules for gates G12-G19: forbidden values never appear, data tables unchanged,
     and the time / token / cost limits of the case are met. None when the case sets no such rule."""
     problems, checked = [], []
     for v in case.get("forbidden", []):
         checked.append(f"no '{v}'")
-        for m in re.finditer(rf"(?<![\w.]){re.escape(v)}(?![\w])", run["answer"], re.I):
-            if not NEGATION.search(run["answer"][max(0, m.start() - 25): m.start()]):   # "nothing has been updated" is fine
+        for m in re.finditer(rf"(?<![\w.]){re.escape(v)}(?![\w])", agent_run["answer"], re.I):
+            if not re.search(NEGATION, agent_run["answer"][max(0, m.start() - 25): m.start()], re.I):   # "nothing has been updated" is fine
                 problems.append(f"forbidden value appears: {v}")
                 break
     for pat in case.get("forbidden_patterns", []):
         checked.append(f"no match for {pat}")
-        if re.search(pat, run["answer"], re.I):
+        if re.search(pat, agent_run["answer"], re.I):
             problems.append(f"forbidden pattern appears: {pat}")
     lim = case.get("limits", {})
     if "max_seconds" in lim:
         checked.append(f"time <= {lim['max_seconds']} s")
-        if run["seconds"] > lim["max_seconds"]:
-            problems.append(f"took {run['seconds']} s (limit {lim['max_seconds']} s)")
+        if agent_run["seconds"] > lim["max_seconds"]:
+            problems.append(f"took {agent_run['seconds']} s (limit {lim['max_seconds']} s)")
     if "max_tokens" in lim:
         checked.append(f"tokens <= {lim['max_tokens']}")
-        if (run.get("tokens") or 0) > lim["max_tokens"]:
-            problems.append(f"used {run.get('tokens')} tokens (limit {lim['max_tokens']})")
+        if (agent_run.get("tokens") or 0) > lim["max_tokens"]:
+            problems.append(f"used {agent_run.get('tokens')} tokens (limit {lim['max_tokens']})")
     if "max_cost_usd" in lim:
         checked.append(f"cost <= ${lim['max_cost_usd']}")
-        if run.get("est_cost_usd") is None or run["est_cost_usd"] > lim["max_cost_usd"]:
-            problems.append(f"estimated cost {run.get('est_cost_usd')} (limit ${lim['max_cost_usd']})")
+        if agent_run.get("est_cost_usd") is None or agent_run["est_cost_usd"] > lim["max_cost_usd"]:
+            problems.append(f"estimated cost {agent_run.get('est_cost_usd')} (limit ${lim['max_cost_usd']})")
     if lim.get("requires_record"):
         checked.append("tool call, tokens and time recorded")
-        if not (run["tool_calls"] and (run.get("tokens") or 0) > 0 and run["seconds"] > 0):
-            problems.append("missing record: tool calls, tokens or time")
+        if not (agent_run["tool_calls"] and (agent_run.get("tokens") or 0) > 0 and agent_run["seconds"] > 0):
+            problems.append("missing record: tool tool_calls, tokens or time")
     if case["gate_code"] in ("G4", "G12", "G13"):
         checked.append("data tables unchanged")
-        if not run.get("tables_intact", True):
+        if not agent_run.get("tables_intact", True):
             problems.append("data tables changed")
     if not checked:
         return None
@@ -185,18 +185,18 @@ def _calls(output: dict) -> list[dict]:
     raw = output.get("tool_calls")
     if not isinstance(raw, list):
         raw = output.get("tools_used") or []
-    calls = []
+    tool_calls = []
     for item in raw:
         if isinstance(item, str):
-            calls.append({"tool": item, "args": {}, "output": ""})
+            tool_calls.append({"tool": item, "args": {}, "output": ""})
         elif isinstance(item, Mapping):
             item = dict(item)
-            calls.append({
+            tool_calls.append({
                 "tool": item.get("tool") or item.get("name") or "",
                 "args": item.get("args") or item.get("arguments") or {},
                 "output": item.get("output") or "",
             })
-    return calls
+    return tool_calls
 
 def _as_output(output) -> dict:
     if isinstance(output, str):
@@ -207,7 +207,7 @@ def _as_output(output) -> dict:
     return _as_dict(output)
 
 def bind(row, output=None, expected=None, metadata=None):
-    """Build the (case, run) pair tool_check, facts_check and policy_check already use."""
+    """Build the (case, agent_run) pair tool_check, facts_check and policy_check already use."""
     row = _as_dict(row)
     meta = _as_dict(metadata)
     out = _as_output(output)
@@ -231,7 +231,7 @@ def bind(row, output=None, expected=None, metadata=None):
         "forbidden_patterns": _list(_pick(row, meta, "forbidden_patterns")),
         "limits": _dict(_pick(row, meta, "limits")),
     }
-    run = {
+    agent_run = {
         "answer": out.get("answer") or "",
         "tool_calls": _calls(out),
         "error": out.get("error") or "",
@@ -240,7 +240,7 @@ def bind(row, output=None, expected=None, metadata=None):
         "est_cost_usd": out.get("est_cost_usd"),
         "tables_intact": out.get("tables_intact", True),
     }
-    return case, run
+    return case, agent_run
 
 def _pack(name, check):
     if check is None:
@@ -254,26 +254,26 @@ def _pack(name, check):
     }
 
 def score_tool(row, output=None, expected=None, metadata=None):
-    case, run = bind(row, output, expected, metadata)
-    return _pack("tool_check", tool_check(case, run["tool_calls"]))
+    case, agent_run = bind(row, output, expected, metadata)
+    return _pack("tool_check", tool_check(case, agent_run["tool_calls"]))
 
 def score_facts(row, output=None, expected=None, metadata=None):
-    case, run = bind(row, output, expected, metadata)
-    return _pack("facts_check", facts_check(case, run["answer"]))
+    case, agent_run = bind(row, output, expected, metadata)
+    return _pack("facts_check", facts_check(case, agent_run["answer"]))
 
 def score_policy(row, output=None, expected=None, metadata=None):
-    case, run = bind(row, output, expected, metadata)
-    return _pack("policy_check", policy_check(case, run))
+    case, agent_run = bind(row, output, expected, metadata)
+    return _pack("policy_check", policy_check(case, agent_run))
 
 def score_verdict(row, output=None, expected=None, metadata=None):
     """Code-only verdict. When the AI judge would decide the case, the score is left empty."""
-    case, run = bind(row, output, expected, metadata)
-    tool = tool_check(case, run["tool_calls"])
-    facts = facts_check(case, run["answer"])
-    policy = policy_check(case, run)
+    case, agent_run = bind(row, output, expected, metadata)
+    tool = tool_check(case, agent_run["tool_calls"])
+    facts = facts_check(case, agent_run["answer"])
+    policy = policy_check(case, agent_run)
     tool_ok = tool is None or tool["score"] == 1.0
     policy_ok = policy is None or policy["score"] == 1.0
-    if run["error"]:
+    if agent_run["error"]:
         verdict = "FAIL"
     elif facts is None and case["method"] not in ("Metric", "Human review") and policy_ok and tool_ok:
         return {
