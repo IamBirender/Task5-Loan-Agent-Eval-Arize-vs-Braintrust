@@ -11,7 +11,7 @@ A **scorer** is a code check. A **judge** is the checklist model. Each one exist
 
 The pass line is **0.8**. A case **PASS**es when the code checks that apply are clean and, when the judge decides the case, the judge score is at least 0.8. Human-review cases are **REVIEW**. Safety gates G4, G12, and G13 allow no failure. Section 6 of the README is the short version of these rules.
 
-Step 3 must already have saved answers (`results/<provider>-<version>[-CASE_SET]/agent_runs.jsonl`).
+Step 3 must already have saved answers (`results/<provider>-<version>[-CASE_SET]/agent_runs.jsonl`). If that file is missing, `experiment` reuses the latest Braintrust experiment for the same case set and writes the answers there.
 
 ---
 
@@ -147,9 +147,12 @@ Run the pushed Braintrust code scorers from this folder, against a dataset that 
 python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol --hosted
 ```
 
-`--hosted` asks Braintrust to run `tool-check`, `facts-check`, `policy-check`, `verdict`, and the judge `ai-judge-sol` (or Luna or Terra, from `--judge`). The scores are written to `braintrust_hosted_scores.json`, so a local run of the same dataset is left in `braintrust_scores.json`.
+`--hosted` needs `--judge`. Braintrust then runs `tool-check`, `facts-check`, `policy-check`, `verdict`, and `ai-judge-luna` (or sol/terra). Arize replays the saved answers, then runs the uploaded `loan_*` code evaluators and `loan_ai_judge_luna`. Hosted scores go to `braintrust_hosted_scores.json` / `arize_hosted_scores.json`.
 
-Arize `experiments.run` always runs the scorers from this folder. The uploaded Arize evaluators run when you start them in the Arize UI.
+```
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set02 --braintrust --judge luna --hosted
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set02 --arize --judge luna --hosted
+```
 
 On a dataset that was uploaded by step 4 or step 5, forbidden values and limits are not columns. A platform `policy_check` then applies only to gates G4, G12, and G13 (the data-tables check). A platform `verdict` returns `needs_ai_judge` when the code checks do not decide the case. The local experiment path still loads the full case by `case_id`, so those fields are present there.
 
@@ -273,7 +276,7 @@ python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --brai
 
 Repeat with `--judge luna` and `--judge terra` for the other two models. Run one model at a time so each pair is the same model.
 
-On Arize the command-line experiment always grades in this process, with that same Sol, Luna, or Terra checklist. The platform copy is the UI evaluator `loan_ai_judge_sol` (or `_luna`, `_terra`) on the same dataset. Map the columns in section 7. The code evaluators to add beside it are `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, and `loan_verdict`.
+On Arize, omit `--hosted` to grade in this process with the same Sol, Luna, or Terra checklist. `--arize --judge luna --hosted` replays the saved answers, then runs `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, `loan_verdict`, and `loan_ai_judge_luna` on that experiment. Map the columns in section 7 if you start the same evaluators from the UI.
 
 The scores will not be copies of each other. The platform row does not carry forbidden values or limits, so `policy_check` is empty on more cases there, and `verdict` is `needs_ai_judge` when the code checks do not decide. The judge score is a tenth (`S8` is 0.8) on both sides.
 
@@ -285,7 +288,8 @@ The scores will not be copies of each other. The platform row does not carry for
 | Grade a dataset that is already there | `python upload_scorers.py experiment --dataset NAME` |
 | Use GPT-6 Sol, Luna, or Terra for that grade | add `--judge sol`, `--judge luna`, or `--judge terra` |
 | Put the code checks and the three judges into both products | `python upload_scorers.py upload` |
-| Grade that dataset on Braintrust with the same model | the same command with `--braintrust --judge sol --hosted` |
+| Grade that dataset on Braintrust with the uploaded scorers | the same command with `--braintrust --judge luna --hosted` |
+| Grade that dataset on Arize with the uploaded scorers | the same command with `--arize --judge luna --hosted` |
 | See the local scores | the experiment in each product, and `arize_scores.json` / `braintrust_scores.json` |
 | See or re-run the platform copies | **Scorers** in Braintrust, **Evaluators** in Arize |
 

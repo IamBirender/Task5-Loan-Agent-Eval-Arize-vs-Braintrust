@@ -14,12 +14,14 @@ upload   sends loan_tool_check, loan_facts_check, loan_policy_check, loan_verdic
          Braintrust runs `braintrust push` on scoring/braintrust_scorers.py.
 experiment
          grades the saved step 3 answers against that dataset and leaves its rows as they are.
+         Missing local answers are reused from the latest Braintrust experiment for that case set.
          The local case is loaded by case_id, so policy and the judge see forbidden values and limits.
          --judge sol, luna, or terra uses that GPT-6 model. Without --hosted the judge runs here,
-         with the same S0-S10 checklist the platform judge uses. --hosted runs the code scorers and
-         that same judge on Braintrust (ai-judge-sol, ai-judge-luna, or ai-judge-terra).
-         The local result is braintrust_scores.json. The platform result is braintrust_hosted_scores.json.
-         Arize experiments.run uses these local scorers. The uploaded Arize evaluators are what the Arize UI runs.
+         with the same S0-S10 checklist the platform judge uses. --hosted runs the uploaded
+         platform scorers: Braintrust ai-judge-luna (or sol/terra) and Arize loan_ai_judge_luna
+         plus the four code checks. --hosted needs --judge.
+         Local files are braintrust_scores.json / arize_scores.json.
+         Hosted files are braintrust_hosted_scores.json / arize_hosted_scores.json.
 
 With no platform flag, upload and experiment do both. A dataset named loan-agent-test-cases-set07
 selects that case set for this process. loan-agent-test-cases-v1 or a numeric suffix uses the spreadsheet cases.
@@ -37,7 +39,7 @@ from scoring.arize_source import IMPORTS, write_export
 from scoring.judge_text import JUDGES, arize_prompt, braintrust_prompt
 
 ROOT = Path(__file__).resolve().parent
-load_dotenv(ROOT / ".env")
+load_dotenv(ROOT / ".env", override=True)
 load_dotenv(ROOT.parent / ".env")
 EXPORT = ROOT / "scoring" / "export"
 PREFIX = "loan-agent-test-cases-"
@@ -108,13 +110,19 @@ def upload(args) -> None:
 
 
 def experiment(args) -> None:
+    if args.hosted and not args.judge:
+        raise SystemExit("Add --judge sol, luna, or terra with --hosted.")
     if args.judge:
         os.environ["JUDGE_PROVIDER"] = "braintrust"
         os.environ["JUDGE_MODEL"] = args.judge
     _pin_case_set(args.dataset)
+    arize, braintrust_on = _platforms(args)
+    if arize:
+        _need("ARIZE_SPACE_ID", "ARIZE_API_KEY")
+    if braintrust_on:
+        _need("BRAINTRUST_API_KEY")
     from scoring.remote_experiment import run  # after CASE_SET and the judge model are set; both are read at import
 
-    arize, braintrust_on = _platforms(args)
     run(args.dataset, arize, braintrust_on, args.hosted)
 
 
@@ -129,7 +137,7 @@ def main() -> None:
     ex.add_argument("--dataset", required=True)
     ex.add_argument("--arize", action="store_true")
     ex.add_argument("--braintrust", action="store_true")
-    ex.add_argument("--hosted", action="store_true", help="Braintrust runs the uploaded scorers and the same GPT-6 judge")
+    ex.add_argument("--hosted", action="store_true", help="run the uploaded Arize/Braintrust scorers, not the local ones")
     ex.add_argument("--judge", choices=sorted(JUDGES), help="grade with this GPT-6 model through the Braintrust gateway")
     args = parser.parse_args()
     if args.command == "export":

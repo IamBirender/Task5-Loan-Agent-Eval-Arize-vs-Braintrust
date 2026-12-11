@@ -19,6 +19,9 @@ class LoanToolCheck(CodeEvaluator):
                     meta = {}
             if not isinstance(meta, dict):
                 meta = {}
+            packed = agent.get("metadata")
+            if not meta and isinstance(packed, dict):
+                meta = packed
             expected_text = expected if isinstance(expected, str) else ""
             if not expected_text:
                 value = meta.get("expected")

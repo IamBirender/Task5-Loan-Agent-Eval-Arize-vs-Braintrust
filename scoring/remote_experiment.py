@@ -2,19 +2,26 @@
 
 Does not create the dataset and does not insert rows. The local case (by case_id) is what the
 judge and policy check see, because the platform rows do not carry forbidden values or limits.
+When the local jsonl is empty, answers are reused from the latest Braintrust experiment for
+this case set.
 """
 import json
 import os
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 os.environ.setdefault("GRPC_DNS_RESOLVER", "native")
 import braintrust
 from arize import ArizeClient
 from arize.experiments.evaluators.types import EvaluationResult
+from arize.tasks.types import SpanEvaluatorInput, TaskType
 from braintrust import Score
 
 from loan_agents import data, models
 from scoring import cases, runs
+from scoring.arize_source import EVALUATORS
 
 PROJECT = "loan-agents"
 NOT_RUN = {
@@ -26,19 +33,26 @@ NOT_RUN = {
 }
 
 
+def _flatten_example(ex) -> dict:
+    if isinstance(ex, dict):
+        row = dict(ex)
+    elif hasattr(ex, "model_dump"):
+        row = ex.model_dump()
+    else:
+        row = {key: getattr(ex, key) for key in ("id", "example_id", "case_id") if hasattr(ex, key)}
+    extra = row.pop("additional_properties", None)
+    if not isinstance(extra, dict):
+        extra = getattr(ex, "additional_properties", None)
+    if isinstance(extra, dict):
+        row = {**extra, **row}
+    return row
+
+
 def _example_rows(listed):
     examples = listed.get("examples") if isinstance(listed, dict) else getattr(listed, "examples", None)
     if hasattr(examples, "to_dict"):
         return examples.to_dict(orient="records")
-    rows = []
-    for ex in examples or []:
-        if isinstance(ex, dict):
-            rows.append(ex)
-        elif hasattr(ex, "model_dump"):
-            rows.append(ex.model_dump())
-        else:
-            rows.append({key: getattr(ex, key) for key in ("id", "example_id", "case_id") if hasattr(ex, key)})
-    return rows
+    return [_flatten_example(ex) for ex in examples or []]
 
 
 def _arize_case_ids(client, space: str, dataset: str):
@@ -100,20 +114,117 @@ def _grader(all_cases, saved):
     return grades, grade_one
 
 
+def _bt_get(path: str) -> dict:
+    key = os.environ.get("BRAINTRUST_API_KEY") or ""
+    if not key:
+        return {}
+    request = urllib.request.Request(
+        "https://api.braintrust.dev" + path,
+        headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8") or "{}")
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
+        return {}
+
+
+def _run_from_output(cid: str, output: dict) -> dict:
+    calls = output.get("tool_calls")
+    if not isinstance(calls, list):
+        calls = [{"tool": name} for name in output.get("tools_used") or [] if isinstance(name, str)]
+    return {
+        "id": cid,
+        "answer": output.get("answer") or "",
+        "tool_calls": calls,
+        "error": output.get("error") or "",
+        "seconds": output.get("seconds"),
+        "tokens": output.get("tokens"),
+        "input_tokens": output.get("input_tokens"),
+        "output_tokens": output.get("output_tokens"),
+        "est_cost_usd": output.get("est_cost_usd"),
+        "tables_intact": output.get("tables_intact", True),
+        "model": output.get("model"),
+    }
+
+
+def _experiment_task_runs(experiment_id: str) -> dict:
+    saved = {}
+    cursor = None
+    for _ in range(40):
+        path = f"/v1/experiment/{experiment_id}/fetch?limit=200"
+        if cursor:
+            path += "&cursor=" + urllib.parse.quote(cursor)
+        payload = _bt_get(path)
+        events = payload.get("events") or []
+        if not events:
+            break
+        for event in events:
+            attrs = event.get("span_attributes") or {}
+            if attrs.get("type") != "task":
+                continue
+            output = event.get("output") if isinstance(event.get("output"), dict) else {}
+            if not output.get("answer"):
+                continue
+            inp = event.get("input") if isinstance(event.get("input"), dict) else {}
+            cid = inp.get("case_id")
+            if not cid and isinstance(inp.get("input"), dict):
+                cid = inp["input"].get("case_id")
+            if cid:
+                saved[cid] = _run_from_output(cid, output)
+        cursor = payload.get("cursor")
+        if not cursor:
+            break
+    return saved
+
+
+def _pull_braintrust_answers(dataset: str) -> dict:
+    listed = _bt_get("/v1/experiment?project_name=loan-agents&limit=50")
+    marker = data.CASE_SET or dataset
+    for item in listed.get("objects") or []:
+        name = item.get("name") or ""
+        if marker not in name:
+            continue
+        experiment_id = item.get("id")
+        if not experiment_id:
+            continue
+        pulled = _experiment_task_runs(experiment_id)
+        if pulled:
+            print(f"reusing {len(pulled)} answers from Braintrust experiment {name}")
+            return pulled
+    return {}
+
+
+def _saved_runs(dataset: str) -> dict:
+    saved = runs.load()
+    if saved:
+        return saved
+    pulled = _pull_braintrust_answers(dataset)
+    if not pulled:
+        raise SystemExit(
+            f"No saved answers at {runs.runs_file()}. "
+            "Run step3_run_agents.py first for this provider and case set."
+        )
+    path = runs.runs_file()
+    with path.open("w", encoding="utf-8") as handle:
+        for row in pulled.values():
+            handle.write(json.dumps(row) + "\n")
+    print(f"wrote {path.relative_to(data.HERE)}")
+    return pulled
+
+
 def run(dataset: str, arize: bool, braintrust_on: bool, hosted: bool) -> None:
     all_cases = {c["id"]: c for c in cases.load()}
-    saved = runs.load()
-    if not saved:
-        raise SystemExit("No saved answers. Run step3_run_agents.py first.")
+    saved = _saved_runs(dataset)
     if arize:
         grades, grade_one = _grader(all_cases, saved)
-        _run_arize(dataset, grade_one, grades, all_cases, saved)
+        _run_arize(dataset, grade_one, grades, all_cases, saved, hosted)
     if braintrust_on:
         grades, grade_one = _grader(all_cases, saved)
         _run_braintrust(dataset, grade_one, grades, all_cases, saved, hosted)
 
 
-def _run_arize(dataset, grade_one, grades, all_cases, saved) -> None:
+def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> None:
     space = os.environ["ARIZE_SPACE_ID"]
     client = ArizeClient(api_key=os.environ["ARIZE_API_KEY"])
     _require_arize_dataset(client, space, dataset)
@@ -138,15 +249,23 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved) -> None:
     def task(dataset_row):
         cid = dataset_row.get("case_id")
         run = saved.get(cid, {"answer": "", "tool_calls": [], "error": "not run in step 3"})
-        graded = grade_one(cid)
+        graded = {} if hosted else grade_one(cid)
         return {
             "answer": run.get("answer", ""),
             "tools_used": [c["tool"] for c in run.get("tool_calls") or []],
+            "tool_calls": run.get("tool_calls") or [],
             "error": run.get("error", ""),
             "seconds": run.get("seconds"),
             "tokens": run.get("tokens"),
             "est_cost_usd": run.get("est_cost_usd"),
             "grading_seconds": graded.get("grading_seconds"),
+            "metadata": {
+                "quality_gate": dataset_row.get("quality_gate"),
+                "method": dataset_row.get("method"),
+                "guidelines": dataset_row.get("guidelines"),
+                "expected_tools": dataset_row.get("expected_tools"),
+                "expected": dataset_row.get("expected"),
+            },
         }
 
     def tool_check(output, dataset_row):
@@ -172,31 +291,114 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved) -> None:
         label = grade_one(dataset_row.get("case_id"))["verdict"]
         return EvaluationResult(score={"PASS": 1.0, "FAIL": 0.0}.get(label), label=label, explanation=f"case verdict {label}")
 
+    judge_key = _judge_key()
+    judge_name = f"loan_ai_judge_{judge_key}"
     started = time.time()
-    for cid in matched:
-        grade_one(cid)
+    if hosted:
+        print(f"Arize is grading with uploaded evaluators and {judge_name}")
+        evaluators = None
+    else:
+        for cid in matched:
+            grade_one(cid)
+        evaluators = [tool_check, facts_check, policy_check, ai_judge, verdict]
     experiment, _ = client.experiments.run(
-        name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
+        name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}{'-platform' if hosted else ''}",
         dataset=dataset,
         space=space,
         task=task,
-        evaluators=[tool_check, facts_check, policy_check, ai_judge, verdict],
+        evaluators=evaluators,
         concurrency=1,
     )
+    hosted_runs = []
+    if hosted:
+        hosted_runs = _arize_hosted(client, space, dataset, experiment, judge_name)
     seconds = round(time.time() - started, 1)
-    table = runs.gate_table(grades, list(all_cases.values()))
+    table = [] if hosted else runs.gate_table(grades, list(all_cases.values()))
     _print_table(table)
-    _write("arize_scores.json", {
+    _write("arize_hosted_scores.json" if hosted else "arize_scores.json", {
         "platform": "Arize AX",
+        "graded_by": "platform" if hosted else "local",
         "model": models.agent_model_name(),
-        "judge": models.JUDGE_MODEL,
+        "judge": judge_name if hosted else models.JUDGE_MODEL,
         "experiment": str(getattr(experiment, "id", experiment)),
         "dataset": dataset,
         "grading_seconds": seconds,
+        "hosted_runs": hosted_runs,
         "gates": table,
-        "cases": grades,
+        "cases": {} if hosted else grades,
     })
     print(f"graded in Arize in {seconds}s")
+
+
+def _arize_evaluator_id(client, space: str, name: str) -> str:
+    try:
+        found = client.evaluators.get(evaluator=name, space=space)
+    except Exception as e:
+        raise SystemExit(
+            f"Arize evaluator {name!r} was not found. Run python upload_scorers.py upload --arize first "
+            f"({type(e).__name__}: {e})."
+        ) from e
+    evaluator_id = getattr(found, "id", None)
+    if not evaluator_id:
+        raise SystemExit(f"Arize evaluator {name!r} has no id. Run python upload_scorers.py upload --arize first.")
+    return evaluator_id
+
+
+def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str) -> list[dict]:
+    experiment_id = getattr(experiment, "id", None)
+    if not experiment_id:
+        raise SystemExit("Arize did not return an experiment id, so the uploaded evaluators cannot run.")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    code_maps = {"output": "attributes.output.value", "expected": "expected"}
+    judge_maps = {
+        "case_id": "case_id",
+        "quality_gate": "quality_gate",
+        "input": "input",
+        "expected": "expected",
+        "guidelines": "guidelines",
+        "expected_tools": "expected_tools",
+        "output": "attributes.output.value",
+    }
+    jobs = [
+        (
+            TaskType.CODE_EVALUATION,
+            f"loan-code-{stamp}",
+            [
+                SpanEvaluatorInput(evaluator_id=_arize_evaluator_id(client, space, name), column_mappings=code_maps)
+                for name, *_ in EVALUATORS
+            ],
+        ),
+        (
+            TaskType.TEMPLATE_EVALUATION,
+            f"loan-judge-{stamp}",
+            [SpanEvaluatorInput(evaluator_id=_arize_evaluator_id(client, space, judge_name), column_mappings=judge_maps)],
+        ),
+    ]
+    runs_out = []
+    for task_type, name, evaluators in jobs:
+        task = client.tasks.create_evaluation_task(
+            name=name,
+            task_type=task_type,
+            evaluators=evaluators,
+            dataset=dataset,
+            space=space,
+            experiment_ids=[experiment_id],
+        )
+        task_id = getattr(task, "id", None) or name
+        run = client.tasks.trigger_run(task=task_id, space=space, experiment_ids=[experiment_id], override_evaluations=True)
+        finished = client.tasks.wait_for_run(run_id=run.id, timeout=3600)
+        status = str(getattr(finished, "status", ""))
+        print(f"Arize hosted {name} {status}")
+        if "FAIL" in status.upper():
+            raise SystemExit(f"Arize hosted evaluator task {name} failed ({status}).")
+        runs_out.append({
+            "task": name,
+            "task_id": task_id,
+            "run_id": getattr(finished, "id", None),
+            "status": status,
+            "type": str(task_type),
+        })
+    return runs_out
 
 
 def _judge_key() -> str:
