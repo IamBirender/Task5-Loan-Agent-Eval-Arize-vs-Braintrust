@@ -262,7 +262,7 @@ No model is called. Every case then fails, which is expected; you only check tha
 ## 6. How a case is graded
 
 The same 4 scorers run in both platforms (`scoring/checks.py`), so only the platform differs.
-How to run the local scorers and the local judge from the command line, how to upload them, and how to run the copies in the Arize and Braintrust UIs: [SCORERS.md](SCORERS.md).
+How to run the local scorers and the local judge from the command line, how to upload them, and how to run the copies in the Arize and Braintrust UIs: [SCORERS.md](SCORERS.md). How to redo a run from Playgrounds (new answers) or from the experiment page (saved answers): [PLAYGROUNDS.md](PLAYGROUNDS.md).
 
 | Scorer | Type | Checks |
 |---|---|---|

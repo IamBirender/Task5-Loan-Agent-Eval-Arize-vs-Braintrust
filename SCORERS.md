@@ -173,6 +173,8 @@ On a dataset that was uploaded by step 4 or step 5, forbidden values and limits 
 
 ---
 
+Playgrounds, experiment **Add Evaluator**, and Braintrust **Apply scorers**: [PLAYGROUNDS.md](PLAYGROUNDS.md). A playground writes **new** model text. To re-grade the saved Claude answers, stay on the experiment page.
+
 ## 5. Platform scorers, in the product
 
 Upload first. Then the library shows the four checks.
@@ -308,6 +310,7 @@ The scores will not be copies of each other. The platform row does not carry for
 | See the local scores | the experiment in each product, and `arize_scores.json` / `braintrust_scores.json` |
 | See per-case grading time | Braintrust: experiment input/output/metrics `grading_seconds`. Arize local: task output. Hosted Arize: annotation `grading_seconds` |
 | See or re-run the platform copies | **Scorers** in Braintrust, **Evaluators** in Arize |
+| Redo in the UI (playground vs re-score saved answers) | [PLAYGROUNDS.md](PLAYGROUNDS.md) |
 
 ---
 
