@@ -1,8 +1,12 @@
 """Arize custom-code evaluators.
 
-The documented class takes output, dataset_row, and **kwargs.
-dataset_row and kwargs are not mapped columns, so variables is ["output"].
-The case fields are read from dataset_row.
+The Arize skill contract:
+- imports stay in the imports field, including CodeEvaluator and EvaluationResult
+- the code field is only the class
+- evaluate names every mapped argument, with a default, plus **kwargs
+- variables is exactly those named arguments (self, dataset_row, and kwargs are not listed)
+
+dataset_row is read from kwargs so it is not extracted as a mapped column.
 """
 import ast
 from pathlib import Path
@@ -11,7 +15,10 @@ HERE = Path(__file__).resolve().parent
 IMPORTS = "\n".join([
     "import json",
     "import re",
-    "from arize.experimental.datasets.experiments.evaluators.base import CodeEvaluator, EvaluationResult",
+    "from arize.experimental.datasets.experiments.evaluators.base import (",
+    "    EvaluationResult,",
+    "    CodeEvaluator,",
+    ")",
     "",
 ])
 VARIABLES = ("output",)
@@ -24,8 +31,9 @@ EVALUATORS = (
 
 _CLASS = '''
 class __CLASS__(CodeEvaluator):
-    def evaluate(self, *, output=None, dataset_row=None, **kwargs):
+    def evaluate(self, *, output=None, **kwargs) -> EvaluationResult:
         which = "__WHICH__"
+        dataset_row = kwargs.get("dataset_row")
         row = dataset_row if isinstance(dataset_row, dict) else {}
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         gate = ""
@@ -211,10 +219,10 @@ def code_for(class_name: str, which: str) -> str:
         raise RuntimeError("the uploaded class must contain only evaluate")
     evaluate = functions[0]
     names = [arg.arg for arg in evaluate.args.kwonlyargs]
-    if names != ["output", "dataset_row"]:
-        raise RuntimeError(f"evaluate arguments {names} are not the documented signature")
+    if names != list(VARIABLES):
+        raise RuntimeError(f"evaluate arguments {names} must be {list(VARIABLES)}")
     if evaluate.args.kwarg is None or evaluate.args.kwarg.arg != "kwargs":
-        raise RuntimeError("evaluate must take **kwargs, and kwargs is not a mapped variable")
+        raise RuntimeError("evaluate must take **kwargs")
     return code
 
 
@@ -233,3 +241,4 @@ def write_export(folder: Path) -> list[dict]:
             "file": path.relative_to(HERE.parent).as_posix(),
         })
     return written
+

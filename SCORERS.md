@@ -171,9 +171,9 @@ Upload first. Then the library shows the four checks.
 
 1. Open **Evaluators**.
 2. Open `tool_check`, `facts_check`, `policy_check`, or `verdict`.
-3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output`, `dataset_row`, and `**kwargs`. Only `output` is a mapped variable.
+3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output` and `**kwargs`. Only `output` is a mapped variable.
 4. Add the evaluator to a dataset experiment or an eval task.
-5. Map `output` to the task output (`answer`, and `tool_calls` or `tools_used`). Do not map `dataset_row`. The row already carries `quality_gate`, `method`, `expected`, `guidelines`, and `expected_tools`. `guidelines` and `expected_tools` may be JSON strings.
+5. Map `output` to the task output (`answer`, and `tool_calls` or `tools_used`). Do not map `kwargs`. The case fields are read from `dataset_row` when Arize passes it in `kwargs`.
 
 A new version in either product is created by running `upload` again. That replaces the current version and keeps the same name.
 
@@ -190,6 +190,7 @@ The platform judge is the same checklist, with one difference: the product store
 | Braintrust slug | `ai-judge-sol` | `ai-judge-luna` | `ai-judge-terra` |
 | Braintrust model | `braintrust/gpt-6-sol` | `braintrust/gpt-6-luna` | `braintrust/gpt-6-terra` |
 | Arize evaluator | `ai_judge_sol` | `ai_judge_luna` | `ai_judge_terra` |
+| Arize type | Decision Judge | Decision Judge | Decision Judge |
 | Arize model | `gpt-6-sol` | `gpt-6-luna` | `gpt-6-terra` |
 
 The Arize judges also need the OpenAI integration id for that space:
@@ -226,21 +227,18 @@ Upload with `ARIZE_AI_INTEGRATION_ID` set, and with the Braintrust CLI extra ins
 **Arize AX**
 
 1. Open **Evaluators**.
-2. Open `ai_judge_sol`, `ai_judge_luna`, or `ai_judge_terra`. The template is the checklist. Explanations are on. The choices are `S0` through `S10`, and higher is better.
+2. Open `ai_judge_sol`, `ai_judge_luna`, or `ai_judge_terra`. These are Decision Judge evaluators. GPT-6 Sol, Luna, and Terra are Decision Judge models. The question `grade` has choices `S0` through `S10`.
 3. Add it to a dataset experiment or an eval task.
-4. Map the template variables to the dataset columns and the task output:
+4. Map the state-template variables:
 
-| Template variable | Map to |
+| Variable | Map to |
 |---|---|
-| `{case_id}` | `case_id` |
-| `{quality_gate}` | `quality_gate` |
 | `{input}` | the question column `input` |
-| `{expected}` | `expected` |
-| `{guidelines}` | `guidelines` |
-| `{expected_tools}` | `expected_tools` |
 | `{output}` | the task output |
 
-5. Run the experiment from the dataset. The score column is `ai_judge_sol`, `ai_judge_luna`, or `ai_judge_terra`. `S8` and above is a pass.
+5. Run the experiment from the dataset. The score column is `eval.grade`. `S8` and above is a pass.
+
+If upload says the judge already exists as `TEMPLATE`, delete that evaluator in Arize and upload again. A template evaluator cannot take a Decision Judge version.
 
 To change the prompt, edit `scoring/judge_text.py`, run `python upload_scorers.py export` to refresh the text files, then `python upload_scorers.py upload` to publish a new version.
 

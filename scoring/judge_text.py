@@ -133,16 +133,7 @@ Agent's final answer:
 
 
 def arize_prompt() -> str:
-    return """You are grading one answer from a loan-analysis AI agent against a test case.
-
-TEST CASE {case_id} ({quality_gate})
-User request: {input}
-Expected response (the grading key): {expected}
-Guidelines (each must hold): {guidelines}
-Expected tools: {expected_tools}
-
-WHAT THE AGENT DID
-Agent output (final answer and tool calls):
-{output}
+    return """User request: {input}
+Agent output: {output}
 
 """ + _RULES + "\n" + _LABELS

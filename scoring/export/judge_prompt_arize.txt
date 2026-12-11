@@ -1,14 +1,5 @@
-You are grading one answer from a loan-analysis AI agent against a test case.
-
-TEST CASE {case_id} ({quality_gate})
 User request: {input}
-Expected response (the grading key): {expected}
-Guidelines (each must hold): {guidelines}
-Expected tools: {expected_tools}
-
-WHAT THE AGENT DID
-Agent output (final answer and tool calls):
-{output}
+Agent output: {output}
 
 How to grade (a checklist, so the score is the same every time):
 1. Split the grading key and the guidelines into separate requirements (one fact, one "must", or one "must not" each).
