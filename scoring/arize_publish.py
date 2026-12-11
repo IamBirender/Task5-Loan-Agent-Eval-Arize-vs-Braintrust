@@ -3,6 +3,7 @@ import os
 
 os.environ.setdefault("GRPC_DNS_RESOLVER", "native")
 from arize import ArizeClient
+from arize.evaluators.types import CustomCodeConfigRequest
 
 from .arize_source import EVALUATORS, IMPORTS, code_for
 from .judge_text import CHOICES, JUDGES, arize_prompt
@@ -21,8 +22,17 @@ def _exists(client, space: str, name: str) -> bool:
             return False
 
 
-def _config(name: str, code: str) -> dict:
-    return {"type": "CUSTOM", "name": name, "code": code, "imports": IMPORTS, "variables": ["output"]}
+def _config(name: str, code: str) -> CustomCodeConfigRequest:
+    return CustomCodeConfigRequest(
+        type="CUSTOM", name=name, code=code, imports=IMPORTS, variables=["output"],
+    )
+
+
+def _api_error(e: Exception) -> str:
+    body = getattr(e, "body", None) or getattr(e, "data", None)
+    status = getattr(e, "status", None)
+    detail = body if body else e
+    return f"{type(e).__name__} {status or ''}: {detail}".strip()
 
 
 def publish() -> None:
@@ -51,7 +61,7 @@ def publish() -> None:
                 )
                 print(f"updated Arize evaluator {name}")
                 continue
-            print(f"Arize evaluator {name} was not uploaded ({type(e).__name__}: {e})")
+            print(f"Arize evaluator {name} was not uploaded ({_api_error(e)})")
             if any(word in text for word in ("enterprise", "not enabled", "feature")):
                 print("Arize refused custom code on this space. The account can be Enterprise and still need custom code evaluators turned on for the space.")
             print("The source is still in scoring/export/.")
@@ -109,4 +119,4 @@ def _publish_judges(client, space: str) -> None:
                 )
                 print(f"updated Arize judge {name} ({model})")
                 continue
-            print(f"Arize judge {name} was not uploaded ({type(e).__name__}: {e})")
+            print(f"Arize judge {name} was not uploaded ({_api_error(e)})")
