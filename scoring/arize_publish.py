@@ -6,15 +6,16 @@ import urllib.request
 
 os.environ.setdefault("GRPC_DNS_RESOLVER", "native")
 from arize import ArizeClient
-from arize.evaluators.types import (
-    DecisionJudgeChoiceCriteriaInput,
-    DecisionJudgeChoiceQuestionInput,
-    DecisionJudgeConfigInput,
-    DecisionJudgeQuestionInput,
+from arize._generated.api_client.models.invocation_params_request import (
+    InvocationParamsRequest,
 )
+from arize._generated.api_client.models.provider_params_request import (
+    ProviderParamsRequest,
+)
+from arize.evaluators.types import EvaluatorLlmConfigRequest, TemplateConfigInput
 
 from .arize_source import EVALUATORS, IMPORTS, VARIABLES, code_for, probe_code
-from .judge_text import CHOICES, JUDGES, _LABELS, _RULES
+from .judge_text import CHOICES, JUDGES, arize_prompt
 
 ARIZE_API = os.getenv("ARIZE_API_URL", "https://api.arize.com").rstrip("/")
 PROBE_NAME = "loan_upload_probe"
@@ -226,118 +227,146 @@ def publish() -> None:
     _publish_judges(client, space)
 
 
-def _choice_options() -> dict:
-    options = {}
-    for label, score in CHOICES.items():
-        percent = int(round(score * 100))
-        if label == "S8":
-            options[label] = f"{percent} percent of requirements met, the pass line"
-        elif label == "S10":
-            options[label] = "every requirement is met"
-        elif label == "S0":
-            options[label] = "none of the requirements are met"
-        else:
-            options[label] = f"{percent} percent of requirements met"
-    return options
+ARIZE_MODEL_FALLBACKS = {
+    "gpt-6-sol": ("gpt-6-sol", "gpt-6.1-sol"),
+    "gpt-6-luna": ("gpt-6-luna", "gpt-6.1-luna"),
+    "gpt-6-terra": ("gpt-6-terra", "gpt-6.1-terra"),
+}
 
 
-def _judge_config(integration: str, model: str) -> dict:
+def _template_config(name: str, integration: str, model: str) -> dict:
     return {
-        "ai_integration_id": integration,
-        "model_name": model,
-        "state_template": "User request: {input.value}\nAgent output: {output.value}",
-        "questions": [{
-            "name": "grade",
-            "type": "CHOICE",
-            "instructions": (
-                "Grade one answer from a loan-analysis AI agent. "
-                + _RULES + " " + _LABELS
-            ),
-            "criteria": {"options": _choice_options()},
-        }],
+        "name": name,
+        "template": arize_prompt(),
+        "include_explanations": True,
+        "use_function_calling": True,
+        "use_structured_output": True,
+        "classification_choices": dict(CHOICES),
+        "llm_config": {
+            "ai_integration_id": integration,
+            "model_name": model,
+            "invocation_parameters": {},
+            "provider_parameters": {},
+        },
     }
 
 
-def _typed_judge_config(integration: str, model: str):
-    question = DecisionJudgeChoiceQuestionInput(
-        name="grade",
-        type="CHOICE",
-        instructions=(
-            "Grade one answer from a loan-analysis AI agent. "
-            + _RULES + " " + _LABELS
+def _typed_template_config(name: str, integration: str, model: str):
+    return TemplateConfigInput(
+        name=name,
+        template=arize_prompt(),
+        include_explanations=True,
+        use_function_calling=True,
+        use_structured_output=True,
+        classification_choices=dict(CHOICES),
+        llm_config=EvaluatorLlmConfigRequest(
+            ai_integration_id=integration,
+            model_name=model,
+            invocation_parameters=InvocationParamsRequest(),
+            provider_parameters=ProviderParamsRequest(),
         ),
-        criteria=DecisionJudgeChoiceCriteriaInput(options=_choice_options()),
-    )
-    return DecisionJudgeConfigInput(
-        ai_integration_id=integration,
-        model_name=model,
-        state_template="User request: {input.value}\nAgent output: {output.value}",
-        questions=[DecisionJudgeQuestionInput(question)],
     )
 
 
-def _rest_create_judge(space: str, name: str, description: str, commit_message: str, config: dict):
+def _rest_create_template(space: str, name: str, description: str, commit_message: str, config: dict):
     return _rest("POST", "/v2/evaluators", {
         "name": name,
         "space_id": space,
-        "type": "DECISION_JUDGE",
+        "type": "TEMPLATE",
         "description": description,
-        "version": {"commit_message": commit_message, "decision_judge_config": config},
+        "version": {"commit_message": commit_message, "template_config": config},
     })
 
 
-def _rest_version_judge(evaluator_id: str, commit_message: str, config: dict):
+def _rest_version_template(evaluator_id: str, commit_message: str, config: dict):
     return _rest("POST", f"/v2/evaluators/{evaluator_id}/versions", {
         "commit_message": commit_message,
-        "decision_judge_config": config,
+        "template_config": config,
     })
+
+
+def _delete_evaluator(client, space: str, name: str, existing) -> bool:
+    try:
+        client.evaluators.delete(evaluator=name, space=space)
+        print(f"deleted {name}")
+        return True
+    except Exception:
+        pass
+    evaluator_id = getattr(existing, "id", None) or name
+    status, body = _rest_delete(evaluator_id)
+    if status in (200, 204):
+        print(f"deleted {name}")
+        return True
+    _print_rest(f"delete {name}", status, body)
+    return False
+
+
+def _space_default_integration(space: str) -> str:
+    status, body = _rest("GET", f"/v2/spaces/{space}")
+    if status != 200 or not isinstance(body, dict):
+        return ""
+    integration = (body.get("default_llm_integration") or {}).get("integration_id") or ""
+    return integration if isinstance(integration, str) else ""
 
 
 def _publish_judges(client, space: str) -> None:
     integration = os.getenv("ARIZE_AI_INTEGRATION_ID") or os.getenv("ARIZE_OPENAI_INTEGRATION_ID")
+    source = ".env"
+    if not integration:
+        integration = _space_default_integration(space)
+        source = "space default LLM integration"
     if not integration:
         print("Set ARIZE_AI_INTEGRATION_ID to the OpenAI integration in this space to upload the GPT-6 judges.")
         return
+    print(f"Arize judges use AI integration from {source}.")
+    print(
+        "OpenAI Decision Judge only supports gpt-6-luna and cannot run on experiments, "
+        "so these judges are LLM template evaluators."
+    )
 
     for key, model in JUDGES.items():
         name = f"loan_ai_judge_{key}"
-        typed = _typed_judge_config(integration, model)
-        raw = _judge_config(integration, model)
-        print(f"Arize judge {name} uses Decision Judge model {model} with {{input.value}} and {{output.value}}")
         existing = _get(client, space, name)
-        description = f"Checklist judge on {model}. S8 is 0.8, the pass line."
-        try:
-            if existing is not None:
-                kind = _kind(existing)
-                if kind and "DECISION_JUDGE" not in kind:
-                    print(
-                        f"Arize judge {name} already exists as {kind}. "
-                        "GPT-6 Sol, Luna, and Terra are Decision Judge models. "
-                        f"Delete {name} in Evaluators, then upload again."
-                    )
-                    continue
-                client.evaluators.create_decision_judge_version(
-                    evaluator=name, space=space, commit_message="Update GPT-6 checklist judge",
-                    decision_judge_config=typed,
-                )
-                print(f"updated Arize judge {name} ({model})")
+        if existing is not None and "TEMPLATE" not in _kind(existing):
+            print(f"Arize judge {name} exists as {_kind(existing)}. Replacing it with an LLM template.")
+            if not _delete_evaluator(client, space, name, existing):
+                print(f"Delete {name} in Evaluators, then upload again.")
                 continue
-            client.evaluators.create_decision_judge_evaluator(
-                name=name, space=space, commit_message="Add GPT-6 checklist judge",
-                decision_judge_config=typed, description=description,
-            )
-            print(f"created Arize judge {name} ({model})")
-            continue
-        except AttributeError:
-            print("This Arize SDK has no Decision Judge upload. pip install -U arize, then upload again.")
-            return
-        except Exception as e:
-            print(f"Arize SDK did not upload judge {name} ({_api_error(e)})")
-        if existing is not None:
-            evaluator_id = getattr(existing, "id", None) or name
-            status, body = _rest_version_judge(evaluator_id, "Update GPT-6 checklist judge", raw)
-        else:
-            status, body = _rest_create_judge(space, name, description, "Add GPT-6 checklist judge", raw)
-        _print_rest(name, status, body)
-        if status in (200, 201):
-            print(f"uploaded Arize judge {name} ({model}) over REST")
+            existing = None
+        models = ARIZE_MODEL_FALLBACKS.get(model, (model,))
+        uploaded = False
+        for candidate in models:
+            description = f"Checklist judge on {candidate}. S8 is 0.8, the pass line."
+            typed = _typed_template_config(name, integration, candidate)
+            raw = _template_config(name, integration, candidate)
+            print(f"Arize judge {name} uses template model {candidate}")
+            try:
+                if existing is not None:
+                    client.evaluators.create_template_version(
+                        evaluator=name, space=space, commit_message="Update GPT-6 checklist judge",
+                        template_config=typed,
+                    )
+                    print(f"updated Arize judge {name} ({candidate})")
+                    uploaded = True
+                    break
+                client.evaluators.create_template_evaluator(
+                    name=name, space=space, commit_message="Add GPT-6 checklist judge",
+                    template_config=typed, description=description,
+                )
+                print(f"created Arize judge {name} ({candidate})")
+                uploaded = True
+                break
+            except Exception as e:
+                print(f"Arize SDK did not upload judge {name} on {candidate} ({_api_error(e)})")
+            if existing is not None:
+                evaluator_id = getattr(existing, "id", None) or name
+                status, body = _rest_version_template(evaluator_id, "Update GPT-6 checklist judge", raw)
+            else:
+                status, body = _rest_create_template(space, name, description, "Add GPT-6 checklist judge", raw)
+            _print_rest(name, status, body)
+            if status in (200, 201):
+                print(f"uploaded Arize judge {name} ({candidate}) over REST")
+                uploaded = True
+                break
+        if not uploaded:
+            print(f"Arize judge {name} was not uploaded. Tried {', '.join(models)}.")

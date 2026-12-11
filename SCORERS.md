@@ -171,7 +171,7 @@ Upload first. Then the library shows the four checks.
 
 1. Open **Evaluators**.
 2. Open `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, or `loan_verdict`.
-3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output`, `expected`, and `metadata` only.
+3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` maps `output`, `expected`, and `metadata`. `**kwargs` is required by Arize and is not a mapped column.
 4. Add the evaluator to a dataset experiment or an eval task.
 5. Map those three variables:
 
@@ -196,8 +196,8 @@ The platform judge is the same checklist, with one difference: the product store
 | Braintrust slug | `ai-judge-sol` | `ai-judge-luna` | `ai-judge-terra` |
 | Braintrust model | `braintrust/gpt-6-sol` | `braintrust/gpt-6-luna` | `braintrust/gpt-6-terra` |
 | Arize evaluator | `loan_ai_judge_sol` | `loan_ai_judge_luna` | `loan_ai_judge_terra` |
-| Arize type | Decision Judge | Decision Judge | Decision Judge |
-| Arize model | `gpt-6-sol` | `gpt-6-luna` | `gpt-6-terra` |
+| Arize type | LLM template | LLM template | LLM template |
+| Arize model | `gpt-6-sol` or `gpt-6.1-sol` | `gpt-6-luna` | `gpt-6-terra` or `gpt-6.1-terra` |
 
 The Arize judges also need the OpenAI integration id for that space:
 
@@ -205,7 +205,9 @@ The Arize judges also need the OpenAI integration id for that space:
 ARIZE_AI_INTEGRATION_ID=<id from Settings, AI Providers>
 ```
 
-Without it, upload still sends the four code evaluators and prints that the judges were skipped.
+If that id is unset, upload uses the space default LLM integration. Without either, the four code evaluators still upload and the judges are skipped.
+
+OpenAI Decision Judge in Arize only supports `gpt-6-luna`, and Decision Judge cannot run on experiments. The uploaded Arize judges are LLM template evaluators so they can sit next to the code checks on a dataset experiment.
 
 `--judge sol` grades in this process with `braintrust/gpt-6-sol` and the same S0–S10 checklist the uploaded judge uses. `--judge sol --hosted` sends that grade to the uploaded Braintrust judge `ai-judge-sol` instead. Luna and Terra work the same way. The saved scorer is also what a run started in the Braintrust UI uses.
 
@@ -233,16 +235,18 @@ Upload with `ARIZE_AI_INTEGRATION_ID` set, and with the Braintrust CLI extra ins
 **Arize AX**
 
 1. Open **Evaluators**.
-2. Open `loan_ai_judge_sol`, `loan_ai_judge_luna`, or `loan_ai_judge_terra`. These are Decision Judge evaluators. GPT-6 Sol, Luna, and Terra are Decision Judge models. The question `grade` has choices `S0` through `S10`.
-3. Add it to a dataset experiment or an eval task.
-4. Map the state-template variables. Decision Judge fills span attributes, so the placeholders are `{input.value}` and `{output.value}`:
+2. Open `loan_ai_judge_sol`, `loan_ai_judge_luna`, or `loan_ai_judge_terra`. These are LLM template evaluators. The choices are `S0` through `S10`.
+3. Add it to a dataset experiment with `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, and `loan_verdict`.
+4. Map the prompt variables:
 
 | Variable | Map to |
 |---|---|
-| `{input.value}` | the question column `input` |
-| `{output.value}` | the task output |
+| `{case_id}`, `{input}` | the question / case id |
+| `{expected}` | the expected-answer column |
+| `{guidelines}`, `{expected_tools}`, `{quality_gate}` | dataset metadata |
+| `{output}` | the task output |
 
-5. Run the experiment from the dataset. The score column is `eval.grade`. `S8` and above is a pass.
+5. Run the experiment from the dataset. `S8` and above is a pass.
 
 If an old `ai_judge_luna` (or `_sol`, `_terra`) still exists as a template evaluator, leave it. The upload now creates `loan_ai_judge_*` instead. You can delete the old names in Evaluators.
 
@@ -294,8 +298,8 @@ The scores will not be copies of each other. The platform row does not carry for
 | `No saved answers` | Run `python step3_run_agents.py` for this provider and case set |
 | Dataset was not found | The name must already exist. `experiment` does not create one. Step 4 or step 5 creates it |
 | No `case_id` overlap | The dataset and the local case set disagree. Use `--dataset loan-agent-test-cases-set07` for that set |
-| Arize code upload fails | Read the printed SDK or REST body. `401 invalid API key` means `ARIZE_API_KEY` is not a User API Key from Settings → Account Settings → API Keys. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
-| Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space |
+| Arize code upload fails | Read the printed SDK or REST body. `401 invalid API key` means `ARIZE_API_KEY` is not a User API Key from Settings → Account Settings → API Keys. `evaluate must accept **kwargs` is a 400 from the class signature. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
+| Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space, or leave it unset and the upload uses the space default LLM integration |
 | `braintrust push` asks for `uv` | `pip install "braintrust[cli]"` |
 | Platform `policy_check` is empty on most rows | Those dataset rows have no forbidden values or limits. Grade with `experiment` when those rules must run |
 | Platform `verdict` says `needs_ai_judge` | Add `ai-judge-sol` (or Luna or Terra) on that UI experiment, or grade with `experiment --judge sol` |

@@ -1,7 +1,7 @@
 """Arize custom-code evaluators.
 
 evaluate() named arguments must equal `variables` exactly. self is omitted.
-dataset_row and **kwargs are omitted so a naive extractor cannot add extra names.
+dataset_row and **kwargs are required by the sandbox but are not mapped columns.
 """
 import ast
 from pathlib import Path
@@ -25,7 +25,7 @@ EVALUATORS = (
 
 _CLASS = '''
 class __CLASS__(CodeEvaluator):
-    def evaluate(self, *, output=None, expected=None, metadata=None) -> EvaluationResult:
+    def evaluate(self, *, output=None, expected=None, metadata=None, **kwargs) -> EvaluationResult:
         which = "__WHICH__"
         try:
             agent = output
@@ -208,7 +208,7 @@ class __CLASS__(CodeEvaluator):
 def probe_code() -> str:
     return (
         "class LoanUploadProbe(CodeEvaluator):\n"
-        "    def evaluate(self, *, output=None) -> EvaluationResult:\n"
+        "    def evaluate(self, *, output=None, **kwargs) -> EvaluationResult:\n"
         "        text = '' if output is None else str(output)\n"
         "        ok = len(text) > 0\n"
         "        return EvaluationResult(\n"
@@ -229,8 +229,8 @@ def code_for(class_name: str, which: str) -> str:
     names = [arg.arg for arg in evaluate.args.kwonlyargs]
     if names != list(VARIABLES):
         raise RuntimeError(f"evaluate arguments {names} must be {list(VARIABLES)}")
-    if evaluate.args.kwarg is not None:
-        raise RuntimeError("evaluate must not take **kwargs")
+    if evaluate.args.kwarg is None:
+        raise RuntimeError("evaluate must take **kwargs")
     if evaluate.args.vararg is not None:
         raise RuntimeError("evaluate must not take *args")
     return code

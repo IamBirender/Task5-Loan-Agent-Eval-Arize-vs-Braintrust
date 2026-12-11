@@ -9,8 +9,8 @@ export   writes the Arize code evaluators and both judge prompts to scoring/expo
 upload   sends loan_tool_check, loan_facts_check, loan_policy_check, loan_verdict, and the checklist judge.
          The judge is uploaded three times, on gpt-6-sol, gpt-6-luna, and gpt-6-terra.
          Arize custom code needs an Enterprise space. Map output, expected, and
-         metadata. The Arize judge also needs ARIZE_AI_INTEGRATION_ID (the OpenAI
-         integration in that space).
+         metadata. The Arize judge uses ARIZE_AI_INTEGRATION_ID, or the space
+         default LLM integration if that id is unset.
          Braintrust runs `braintrust push` on scoring/braintrust_scorers.py.
 experiment
          grades the saved step 3 answers against that dataset and leaves its rows as they are.

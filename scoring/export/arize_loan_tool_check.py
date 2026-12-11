@@ -1,5 +1,5 @@
 class LoanToolCheck(CodeEvaluator):
-    def evaluate(self, *, output=None, expected=None, metadata=None) -> EvaluationResult:
+    def evaluate(self, *, output=None, expected=None, metadata=None, **kwargs) -> EvaluationResult:
         which = "tool_check"
         try:
             agent = output

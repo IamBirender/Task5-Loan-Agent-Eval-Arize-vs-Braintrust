@@ -1,5 +1,5 @@
 class LoanVerdict(CodeEvaluator):
-    def evaluate(self, *, output=None, expected=None, metadata=None) -> EvaluationResult:
+    def evaluate(self, *, output=None, expected=None, metadata=None, **kwargs) -> EvaluationResult:
         which = "verdict"
         try:
             agent = output
