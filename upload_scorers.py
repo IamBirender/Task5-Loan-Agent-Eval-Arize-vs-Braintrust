@@ -86,7 +86,7 @@ def export() -> None:
 
 def _push_braintrust() -> None:
     completed = subprocess.run(
-        [sys.executable, "scoring/push_braintrust.py"],
+        [sys.executable, "-m", "scoring.push_braintrust"],
         cwd=ROOT,
     )
     if completed.returncode != 0:

@@ -301,6 +301,8 @@ The scores will not be copies of each other. The platform row does not carry for
 | Arize code upload fails | Read the printed SDK or REST body. `401 invalid API key` means `ARIZE_API_KEY` is not a User API Key from Settings → Account Settings → API Keys. `evaluate must accept **kwargs` is a 400 from the class signature. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
 | Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space, or leave it unset and the upload uses the space default LLM integration |
 | `braintrust push` asks for `uv` | `pip install "braintrust[cli]"` |
+| Braintrust upload 401 / Invalid API Key | `BRAINTRUST_API_KEY` is expired, revoked, or not a Braintrust API key. Create one at braintrust.dev → Settings → API keys |
+| `attempted relative import` / `scoring.platform` during Braintrust push | The push must run as `python -m scoring.push_braintrust` from the repo root so stdlib `platform` is not shadowed |
 | Platform `policy_check` is empty on most rows | Those dataset rows have no forbidden values or limits. Grade with `experiment` when those rules must run |
 | Platform `verdict` says `needs_ai_judge` | Add `ai-judge-sol` (or Luna or Terra) on that UI experiment, or grade with `experiment --judge sol` |
 | `check_models.py` fails on `JUDGE_PROVIDER=braintrust` | The gateway id is `braintrust/gpt-6-sol`, `braintrust/gpt-6-luna`, or `braintrust/gpt-6-terra`, and `BRAINTRUST_API_KEY` is set |
