@@ -167,7 +167,7 @@ def score_verdict(row, output=None, expected=None, metadata=None):
             "name": "verdict",
             "score": None,
             "label": "needs_ai_judge",
-            "explanation": "Code checks do not decide this case. The checklist judge is ai_judge_sol, ai_judge_luna, or ai_judge_terra.",
+            "explanation": "Code checks do not decide this case. The checklist judge is loan_ai_judge_sol, loan_ai_judge_luna, or loan_ai_judge_terra.",
         }
     else:
         verdict = case_verdict(case, tool, facts, {"score": 1.0}, policy)

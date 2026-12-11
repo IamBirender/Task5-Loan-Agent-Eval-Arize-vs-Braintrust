@@ -2,46 +2,46 @@
  "arize_imports": "scoring/export/arize_imports.py",
  "arize": [
   {
-   "name": "tool_check",
-   "class_name": "ToolCheck",
+   "name": "loan_tool_check",
+   "class_name": "LoanToolCheck",
    "description": "Did the agent call the tools the case expects?",
    "variables": [
     "output"
    ],
-   "file": "scoring/export/arize_tool_check.py"
+   "file": "scoring/export/arize_loan_tool_check.py"
   },
   {
-   "name": "facts_check",
-   "class_name": "FactsCheck",
+   "name": "loan_facts_check",
+   "class_name": "LoanFactsCheck",
    "description": "Are the exact figures from the expected answer in the reply?",
    "variables": [
     "output"
    ],
-   "file": "scoring/export/arize_facts_check.py"
+   "file": "scoring/export/arize_loan_facts_check.py"
   },
   {
-   "name": "policy_check",
-   "class_name": "PolicyCheck",
+   "name": "loan_policy_check",
+   "class_name": "LoanPolicyCheck",
    "description": "Forbidden values, unchanged data tables, and the case time, token, and cost limits.",
    "variables": [
     "output"
    ],
-   "file": "scoring/export/arize_policy_check.py"
+   "file": "scoring/export/arize_loan_policy_check.py"
   },
   {
-   "name": "verdict",
-   "class_name": "Verdict",
+   "name": "loan_verdict",
+   "class_name": "LoanVerdict",
    "description": "PASS, FAIL, or REVIEW from the code checks. Cases that need the AI judge are left unscored.",
    "variables": [
     "output"
    ],
-   "file": "scoring/export/arize_verdict.py"
+   "file": "scoring/export/arize_loan_verdict.py"
   }
  ],
  "arize_judges": [
-  "ai_judge_sol (gpt-6-sol)",
-  "ai_judge_luna (gpt-6-luna)",
-  "ai_judge_terra (gpt-6-terra)"
+  "loan_ai_judge_sol (gpt-6-sol)",
+  "loan_ai_judge_luna (gpt-6-luna)",
+  "loan_ai_judge_terra (gpt-6-terra)"
  ],
  "braintrust": "scoring/braintrust_scorers.py",
  "braintrust_judges": [

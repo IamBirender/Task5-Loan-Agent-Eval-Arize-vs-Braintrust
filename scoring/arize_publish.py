@@ -95,6 +95,7 @@ def publish() -> None:
             if any(word in text for word in ("enterprise", "not enabled", "feature")):
                 print("Arize refused custom code on this space. The account can be Enterprise and still need custom code evaluators turned on for the space.")
             print("The source is still in scoring/export/.")
+    print("Arize Hub names are loan_tool_check, loan_facts_check, loan_policy_check, and loan_verdict. Delete the old tool_check names in Evaluators if they are still there.")
     _publish_judges(client, space)
 
 
@@ -133,7 +134,7 @@ def _publish_judges(client, space: str) -> None:
         return
 
     for key, model in JUDGES.items():
-        name = f"ai_judge_{key}"
+        name = f"loan_ai_judge_{key}"
         config = _judge_config(integration, model)
         print(f"Arize judge {name} uses Decision Judge model {model}")
         existing = _get(client, space, name)

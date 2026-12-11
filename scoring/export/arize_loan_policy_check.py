@@ -1,6 +1,6 @@
-class Verdict(CodeEvaluator):
+class LoanPolicyCheck(CodeEvaluator):
     def evaluate(self, *, output=None, **kwargs) -> EvaluationResult:
-        which = "verdict"
+        which = "policy_check"
         dataset_row = kwargs.get("dataset_row")
         row = dataset_row if isinstance(dataset_row, dict) else {}
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}

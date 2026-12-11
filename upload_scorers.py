@@ -6,7 +6,7 @@
 
 export   writes the Arize code evaluators and both judge prompts to scoring/export/.
          The Braintrust source is scoring/braintrust_scorers.py.
-upload   sends tool_check, facts_check, policy_check, verdict, and the checklist judge.
+upload   sends loan_tool_check, loan_facts_check, loan_policy_check, loan_verdict, and the checklist judge.
          The judge is uploaded three times, on gpt-6-sol, gpt-6-luna, and gpt-6-terra.
          Arize custom code needs an Enterprise space. The Arize judge also needs
          ARIZE_AI_INTEGRATION_ID (the OpenAI integration in that space).
@@ -73,7 +73,7 @@ def export() -> None:
     (EXPORT / "manifest.json").write_text(json.dumps({
         "arize_imports": "scoring/export/arize_imports.py",
         "arize": written,
-        "arize_judges": [f"ai_judge_{key} ({model})" for key, model in JUDGES.items()],
+        "arize_judges": [f"loan_ai_judge_{key} ({model})" for key, model in JUDGES.items()],
         "braintrust": "scoring/braintrust_scorers.py",
         "braintrust_judges": [f"ai-judge-{key} (braintrust/{model})" for key, model in JUDGES.items()],
     }, indent=1), encoding="utf-8")

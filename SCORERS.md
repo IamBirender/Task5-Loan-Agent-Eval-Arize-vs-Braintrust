@@ -126,10 +126,10 @@ With no platform flag, upload sends both. Upload replaces an evaluator that alre
 
 | Check | Arize evaluator | Braintrust slug |
 |---|---|---|
-| Tool | `tool_check` | `tool-check` |
-| Facts | `facts_check` | `facts-check` |
-| Policy | `policy_check` | `policy-check` |
-| Verdict | `verdict` | `verdict` |
+| Tool | `loan_tool_check` | `tool-check` |
+| Facts | `loan_facts_check` | `facts-check` |
+| Policy | `loan_policy_check` | `policy-check` |
+| Verdict | `loan_verdict` | `verdict` |
 
 Arize custom code needs an Enterprise space. The class source is `scoring/export/arize_<name>.py`. The imports box is `scoring/export/arize_imports.py`.
 
@@ -170,7 +170,7 @@ Upload first. Then the library shows the four checks.
 **Arize AX**
 
 1. Open **Evaluators**.
-2. Open `tool_check`, `facts_check`, `policy_check`, or `verdict`.
+2. Open `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, or `loan_verdict`.
 3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output` and `**kwargs`. Only `output` is a mapped variable.
 4. Add the evaluator to a dataset experiment or an eval task.
 5. Map `output` to the task output (`answer`, and `tool_calls` or `tools_used`). Do not map `kwargs`. The case fields are read from `dataset_row` when Arize passes it in `kwargs`.
@@ -189,7 +189,7 @@ The platform judge is the same checklist, with one difference: the product store
 |---|---|---|---|
 | Braintrust slug | `ai-judge-sol` | `ai-judge-luna` | `ai-judge-terra` |
 | Braintrust model | `braintrust/gpt-6-sol` | `braintrust/gpt-6-luna` | `braintrust/gpt-6-terra` |
-| Arize evaluator | `ai_judge_sol` | `ai_judge_luna` | `ai_judge_terra` |
+| Arize evaluator | `loan_ai_judge_sol` | `loan_ai_judge_luna` | `loan_ai_judge_terra` |
 | Arize type | Decision Judge | Decision Judge | Decision Judge |
 | Arize model | `gpt-6-sol` | `gpt-6-luna` | `gpt-6-terra` |
 
@@ -227,7 +227,7 @@ Upload with `ARIZE_AI_INTEGRATION_ID` set, and with the Braintrust CLI extra ins
 **Arize AX**
 
 1. Open **Evaluators**.
-2. Open `ai_judge_sol`, `ai_judge_luna`, or `ai_judge_terra`. These are Decision Judge evaluators. GPT-6 Sol, Luna, and Terra are Decision Judge models. The question `grade` has choices `S0` through `S10`.
+2. Open `loan_ai_judge_sol`, `loan_ai_judge_luna`, or `loan_ai_judge_terra`. These are Decision Judge evaluators. GPT-6 Sol, Luna, and Terra are Decision Judge models. The question `grade` has choices `S0` through `S10`.
 3. Add it to a dataset experiment or an eval task.
 4. Map the state-template variables:
 
@@ -238,7 +238,7 @@ Upload with `ARIZE_AI_INTEGRATION_ID` set, and with the Braintrust CLI extra ins
 
 5. Run the experiment from the dataset. The score column is `eval.grade`. `S8` and above is a pass.
 
-If upload says the judge already exists as `TEMPLATE`, delete that evaluator in Arize and upload again. A template evaluator cannot take a Decision Judge version.
+If an old `ai_judge_luna` (or `_sol`, `_terra`) still exists as a template evaluator, leave it. The upload now creates `loan_ai_judge_*` instead. You can delete the old names in Evaluators.
 
 To change the prompt, edit `scoring/judge_text.py`, run `python upload_scorers.py export` to refresh the text files, then `python upload_scorers.py upload` to publish a new version.
 
@@ -263,7 +263,7 @@ python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --brai
 
 Repeat with `--judge luna` and `--judge terra` for the other two models. Run one model at a time so each pair is the same model.
 
-On Arize the command-line experiment always grades in this process, with that same Sol, Luna, or Terra checklist. The platform copy is the UI evaluator `ai_judge_sol` (or `_luna`, `_terra`) on the same dataset. Map the columns in section 7. The code evaluators to add beside it are `tool_check`, `facts_check`, `policy_check`, and `verdict`.
+On Arize the command-line experiment always grades in this process, with that same Sol, Luna, or Terra checklist. The platform copy is the UI evaluator `loan_ai_judge_sol` (or `_luna`, `_terra`) on the same dataset. Map the columns in section 7. The code evaluators to add beside it are `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, and `loan_verdict`.
 
 The scores will not be copies of each other. The platform row does not carry forbidden values or limits, so `policy_check` is empty on more cases there, and `verdict` is `needs_ai_judge` when the code checks do not decide. The judge score is a tenth (`S8` is 0.8) on both sides.
 

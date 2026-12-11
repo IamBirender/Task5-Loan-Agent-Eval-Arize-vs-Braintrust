@@ -23,10 +23,10 @@ IMPORTS = "\n".join([
 ])
 VARIABLES = ("output",)
 EVALUATORS = (
-    ("tool_check", "ToolCheck", "tool_check", "Did the agent call the tools the case expects?"),
-    ("facts_check", "FactsCheck", "facts_check", "Are the exact figures from the expected answer in the reply?"),
-    ("policy_check", "PolicyCheck", "policy_check", "Forbidden values, unchanged data tables, and the case time, token, and cost limits."),
-    ("verdict", "Verdict", "verdict", "PASS, FAIL, or REVIEW from the code checks. Cases that need the AI judge are left unscored."),
+    ("loan_tool_check", "LoanToolCheck", "tool_check", "Did the agent call the tools the case expects?"),
+    ("loan_facts_check", "LoanFactsCheck", "facts_check", "Are the exact figures from the expected answer in the reply?"),
+    ("loan_policy_check", "LoanPolicyCheck", "policy_check", "Forbidden values, unchanged data tables, and the case time, token, and cost limits."),
+    ("loan_verdict", "LoanVerdict", "verdict", "PASS, FAIL, or REVIEW from the code checks. Cases that need the AI judge are left unscored."),
 )
 
 _CLASS = '''

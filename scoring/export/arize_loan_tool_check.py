@@ -1,6 +1,6 @@
-class FactsCheck(CodeEvaluator):
+class LoanToolCheck(CodeEvaluator):
     def evaluate(self, *, output=None, **kwargs) -> EvaluationResult:
-        which = "facts_check"
+        which = "tool_check"
         dataset_row = kwargs.get("dataset_row")
         row = dataset_row if isinstance(dataset_row, dict) else {}
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
