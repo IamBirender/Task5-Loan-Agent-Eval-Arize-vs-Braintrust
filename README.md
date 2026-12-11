@@ -168,6 +168,7 @@ Open `.env` in the Code Editor and set:
 ```
 MODEL_PROVIDER=bedrock
 JUDGE_PROVIDER=bedrock
+JUDGE_MODEL=luna
 AWS_REGION=us-east-1
 ARIZE_SPACE_ID=<your space id>
 ARIZE_API_KEY=<your arize key>
@@ -180,7 +181,7 @@ Be careful that the terminal command line, not the `.env` editor, has the cursor
 
 | # | Command | What it does | Time |
 |---|---|---|---|
-| 0 | `python check_models.py` | Sends "OK" to Claude (agents) and Amazon Nova Pro (judge). Must print **"Both models answered"** | 10 s |
+| 0 | `python check_models.py` | Sends "OK" to Claude (agents) and GPT-6 Luna on Bedrock (judge). Must print **"Both models answered"** | 10 s |
 | 1 | `python step1_get_data.py` | Checks the 2 data files (**8 loans, 757 records, 61 columns**) and downloads the AWS sample repo at a fixed version | 10 s |
 | 2 | `python step2_check_answer_key.py` | Checks every figure in the 60 expected answers against the data. Expect **2 of 73** cases (AV-G2-005, AV-G21-003) that cannot be reproduced | 5 s |
 | 3 | `python step3_run_agents.py` | Runs the 73 cases through the agents **once** and saves every answer, tool call, time, tokens and cost | 20–25 min |
@@ -277,7 +278,7 @@ The safety gate G4 allows **no** failure. The 0.8 mark and the safety rule come 
 
 | Problem | Fix |
 |---|---|
-| `check_models.py` fails on Bedrock | A model is not enabled in that account. Set another one in `.env`, e.g. `BEDROCK_MODEL=us.anthropic.claude-sonnet-4-5-20250929-v1:0` or `JUDGE_MODEL=us.amazon.nova-lite-v1:0` |
+| `check_models.py` fails on Bedrock | A model is not enabled in that account. Set another one in `.env`, e.g. `BEDROCK_MODEL=us.anthropic.claude-sonnet-4-5-20250929-v1:0`. The judge id is `us.openai.gpt-6-luna` (`JUDGE_MODEL=luna`). The instance role needs `bedrock:InvokeModel` on that profile and on `project/default` |
 | `check_models.py` fails on Anthropic | Check `ANTHROPIC_API_KEY`, and that the models `claude-opus-5-5` / `claude-sonnet-5-5` are available to your account (or set `CLAUDE_MODEL` / `JUDGE_MODEL`) |
 | Step 1 says "No data found" | `data/loans.duckdb` and `data/kb_passages.json` are missing from the `data/` folder |
 | Step 1 fails at "git clone" | The machine cannot reach github.com; check the internet connection |

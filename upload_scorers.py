@@ -14,9 +14,11 @@ upload   sends loan_tool_check, loan_facts_check, loan_policy_check, loan_verdic
          Braintrust runs `braintrust push` on scoring/braintrust_scorers.py.
 experiment
          grades the saved step 3 answers against that dataset and leaves its rows as they are.
-         Missing local answers are reused from the latest Braintrust experiment for that case set.
+         Missing datasets are created with case fields only. Missing local answers are reused
+         from the latest Braintrust experiment for that case set.
          The local case is loaded by case_id, so policy and the judge see forbidden values and limits.
-         --judge sol, luna, or terra uses that GPT-6 model. Without --hosted the judge runs here,
+         --judge sol, luna, or terra uses that GPT-6 model. Without --hosted the judge runs here
+         (Bedrock Chat Completions when JUDGE_PROVIDER=bedrock, else the Braintrust gateway),
          with the same S0-S10 checklist the platform judge uses. --hosted runs the uploaded
          platform scorers: Braintrust ai-judge-luna (or sol/terra) and Arize loan_ai_judge_luna
          plus the four code checks. --hosted needs --judge.
@@ -113,8 +115,9 @@ def experiment(args) -> None:
     if args.hosted and not args.judge:
         raise SystemExit("Add --judge sol, luna, or terra with --hosted.")
     if args.judge:
-        os.environ["JUDGE_PROVIDER"] = "braintrust"
         os.environ["JUDGE_MODEL"] = args.judge
+        if os.getenv("JUDGE_PROVIDER", "").lower() not in ("bedrock", "braintrust"):
+            os.environ["JUDGE_PROVIDER"] = "braintrust"
     _pin_case_set(args.dataset)
     arize, braintrust_on = _platforms(args)
     if arize:
@@ -138,7 +141,7 @@ def main() -> None:
     ex.add_argument("--arize", action="store_true")
     ex.add_argument("--braintrust", action="store_true")
     ex.add_argument("--hosted", action="store_true", help="run the uploaded Arize/Braintrust scorers, not the local ones")
-    ex.add_argument("--judge", choices=sorted(JUDGES), help="grade with this GPT-6 model through the Braintrust gateway")
+    ex.add_argument("--judge", choices=sorted(JUDGES), help="grade with this GPT-6 model (Bedrock locally, or the Braintrust gateway)")
     args = parser.parse_args()
     if args.command == "export":
         export()

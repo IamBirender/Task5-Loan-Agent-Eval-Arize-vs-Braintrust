@@ -1,9 +1,9 @@
 """Grade saved answers against a dataset that already exists on Arize or Braintrust.
 
-Does not create the dataset and does not insert rows. The local case (by case_id) is what the
-judge and policy check see, because the platform rows do not carry forbidden values or limits.
-When the local jsonl is empty, answers are reused from the latest Braintrust experiment for
-this case set.
+Creates the dataset if it is missing, with case fields only (no grading_seconds, tags, or init_dataset
+bookkeeping). The local case (by case_id) is what the local judge and policy check see, because the
+platform rows do not carry forbidden values or limits. When the local jsonl is empty, answers are
+reused from the latest Braintrust experiment for this case set.
 """
 import json
 import os
@@ -20,7 +20,7 @@ from arize.tasks.types import SpanEvaluatorInput, TaskType
 from braintrust import Score
 
 from loan_agents import data, models
-from scoring import cases, runs
+from scoring import cases, datasets, runs
 from scoring.arize_source import EVALUATORS
 
 PROJECT = "loan-agents"
@@ -64,30 +64,19 @@ def _arize_case_ids(client, space: str, dataset: str):
     return {row.get("case_id") for row in _example_rows(listed) if row.get("case_id")}
 
 
-def _require_arize_dataset(client, space: str, dataset: str) -> None:
-    found = client.datasets.list(name=dataset, space=space)
-    names = [getattr(item, "name", None) for item in (getattr(found, "datasets", None) or [])]
-    if dataset not in names:
-        raise SystemExit(f"Arize dataset {dataset!r} was not found in this space. This command does not create datasets.")
-
-
-def _braintrust_dataset(dataset: str):
+def _braintrust_dataset(name: str, cases_list: list[dict]):
     braintrust.login()
     try:
         found = braintrust._internal_get_global_state().api_client().datasets.get_dataset(
-            dataset_name=dataset, project_name=PROJECT,
+            dataset_name=name, project_name=PROJECT,
         )
-    except Exception as e:
-        raise SystemExit(
-            f"Could not load Braintrust dataset {dataset!r} in project {PROJECT!r} ({type(e).__name__}: {e}). This command does not create datasets."
-        ) from e
-    objects = found["objects"] if isinstance(found, dict) else getattr(found, "objects", None)
+    except Exception:
+        found = {}
+    objects = found.get("objects") if isinstance(found, dict) else getattr(found, "objects", None)
     if not objects:
-        raise SystemExit(
-            f"Braintrust dataset {dataset!r} was not found in project {PROJECT!r}. This command does not create datasets."
-        )
+        return datasets.ensure_braintrust(name, cases_list)
     dataset_id = objects[0]["id"] if isinstance(objects[0], dict) else objects[0].id
-    return braintrust.init_dataset(project=PROJECT, name=dataset, dataset_id=dataset_id)
+    return braintrust.init_dataset(project=PROJECT, name=name, dataset_id=dataset_id, use_output=False)
 
 
 def _write(name: str, payload: dict) -> None:
@@ -227,7 +216,7 @@ def run(dataset: str, arize: bool, braintrust_on: bool, hosted: bool) -> None:
 def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> None:
     space = os.environ["ARIZE_SPACE_ID"]
     client = ArizeClient(api_key=os.environ["ARIZE_API_KEY"])
-    _require_arize_dataset(client, space, dataset)
+    datasets.ensure_arize(client, space, dataset, list(all_cases.values()))
     on_platform = _arize_case_ids(client, space, dataset)
     if on_platform is None:
         matched = [cid for cid in saved if cid in all_cases]
@@ -258,7 +247,7 @@ def _run_arize(dataset, grade_one, grades, all_cases, saved, hosted: bool) -> No
             "seconds": run.get("seconds"),
             "tokens": run.get("tokens"),
             "est_cost_usd": run.get("est_cost_usd"),
-            "grading_seconds": graded.get("grading_seconds"),
+            "grading_seconds": None if hosted else graded.get("grading_seconds"),
             "metadata": {
                 "quality_gate": dataset_row.get("quality_gate"),
                 "method": dataset_row.get("method"),
@@ -376,6 +365,7 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
     ]
     runs_out = []
     for task_type, name, evaluators in jobs:
+        started = time.perf_counter()
         task = client.tasks.create_evaluation_task(
             name=name,
             task_type=task_type,
@@ -387,8 +377,9 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
         task_id = getattr(task, "id", None) or name
         run = client.tasks.trigger_run(task=task_id, space=space, experiment_ids=[experiment_id], override_evaluations=True)
         finished = client.tasks.wait_for_run(run_id=run.id, timeout=3600)
+        elapsed = round(time.perf_counter() - started, 3)
         status = str(getattr(finished, "status", ""))
-        print(f"Arize hosted {name} {status}")
+        print(f"Arize hosted {name} {status} in {elapsed}s")
         if "FAIL" in status.upper():
             raise SystemExit(f"Arize hosted evaluator task {name} failed ({status}).")
         runs_out.append({
@@ -397,17 +388,14 @@ def _arize_hosted(client, space: str, dataset: str, experiment, judge_name: str)
             "run_id": getattr(finished, "id", None),
             "status": status,
             "type": str(task_type),
+            "grading_seconds": elapsed,
         })
     return runs_out
 
 
 def _judge_key() -> str:
     """The sol/luna/terra key for the judge model this process is using."""
-    current = models.JUDGE_MODEL
-    for key, model in models.PLATFORM_JUDGES.items():
-        if current in (key, model, f"braintrust/{model}"):
-            return key
-    return "sol"
+    return models.gpt6_judge_key() or "luna"
 
 
 def _hosted_cases(result) -> dict:
@@ -417,6 +405,7 @@ def _hosted_cases(result) -> dict:
         inp = getattr(row, "input", None)
         cid = inp.get("case_id") if isinstance(inp, dict) else None
         scores = getattr(row, "scores", None) or {}
+        output = getattr(row, "output", None)
         if not cid:
             continue
         judge_score = next((scores[name] for name in scores if str(name).startswith("ai_judge")), None)
@@ -427,38 +416,90 @@ def _hosted_cases(result) -> dict:
             verdict = "PASS"
         else:
             verdict = "FAIL"
+        grading = None
+        if isinstance(output, dict):
+            grading = output.get("grading_seconds")
+        if grading is None and isinstance(inp, dict):
+            grading = inp.get("grading_seconds")
         cases_out[cid] = {
             "tool_check": {"score": scores.get("tool_check")},
             "facts_check": {"score": scores.get("facts_check")},
             "policy_check": {"score": scores.get("policy_check")},
             "ai_judge": {"score": judge_score, "reason": "platform judge"},
             "verdict": verdict,
+            "grading_seconds": grading,
             "scores": dict(scores),
         }
     return cases_out
 
 
+def _hosted_score(name: str, payload):
+    if payload is None:
+        return None
+    if isinstance(payload, Score):
+        return payload
+    if isinstance(payload, (int, float)):
+        return Score(name=name, score=float(payload))
+    if isinstance(payload, dict):
+        score = payload.get("score")
+        if score is None:
+            return None
+        return Score(name=payload.get("name") or name, score=score, metadata=payload.get("metadata") or {})
+    return None
+
+
 def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: bool) -> None:
     if not os.getenv("BRAINTRUST_API_KEY"):
         raise SystemExit("Add BRAINTRUST_API_KEY to .env.")
-    dataset = _braintrust_dataset(dataset_name)
+    dataset = _braintrust_dataset(dataset_name, list(all_cases.values()))
     rows = []
     for record in dataset:
-        inp = record.get("input") if isinstance(record, dict) else None
-        cid = inp.get("case_id") if isinstance(inp, dict) else None
-        if cid in saved and cid in all_cases:
-            rows.append(record)
+        row = datasets.braintrust_eval_row(record if isinstance(record, dict) else {})
+        if row and row["input"]["case_id"] in saved and row["input"]["case_id"] in all_cases:
+            rows.append(row)
     if not rows:
         raise SystemExit("No rows in that Braintrust dataset have a case_id that was saved in step 3.")
     print(f"Braintrust dataset {dataset_name}: grading {len(rows)} saved cases")
+    by_id = {row["input"]["case_id"]: row for row in rows}
+    hosted_results: dict = {}
+    judge_key = _judge_key()
+    hosted_slugs = {
+        "tool_check": "tool-check",
+        "facts_check": "facts-check",
+        "policy_check": "policy-check",
+        "ai_judge": f"ai-judge-{judge_key}",
+        "verdict": "verdict",
+    }
+    hosted_fns = {name: braintrust.init_function(PROJECT, slug) for name, slug in hosted_slugs.items()} if hosted else {}
 
     def task(inp, hooks=None):
-        run = saved.get(inp["case_id"], {"answer": "", "tool_calls": [], "error": "not run in step 3"})
-        graded = {} if hosted else grade_one(inp["case_id"])
-        sent_input = {**inp, "grading_seconds": graded.get("grading_seconds")}
+        cid = inp["case_id"]
+        run = saved.get(cid, {"answer": "", "tool_calls": [], "error": "not run in step 3"})
+        output = {
+            "answer": run.get("answer", ""),
+            "tools_used": [c["tool"] for c in run.get("tool_calls") or []],
+            "tool_calls": run.get("tool_calls") or [],
+            "error": run.get("error", ""),
+            "seconds": run.get("seconds"),
+            "tokens": run.get("tokens"),
+            "est_cost_usd": run.get("est_cost_usd"),
+            "tables_intact": run.get("tables_intact", True),
+        }
+        if hosted:
+            record = by_id[cid]
+            started = time.perf_counter()
+            hosted_results[cid] = {
+                name: fn(input=inp, output=output, expected=record.get("expected"), metadata=record.get("metadata"))
+                for name, fn in hosted_fns.items()
+            }
+            secs = round(time.perf_counter() - started, 3)
+        else:
+            secs = grade_one(cid).get("grading_seconds")
+        output["grading_seconds"] = secs
+        sent_input = {"case_id": cid, "question": inp.get("question"), "grading_seconds": secs}
         if hooks is not None and getattr(hooks, "span", None) is not None:
             try:
-                metrics = {"grading_seconds": graded.get("grading_seconds")}
+                metrics = {"grading_seconds": secs}
                 if run.get("tokens") is not None:
                     metrics.update({
                         "prompt_tokens": run["input_tokens"],
@@ -468,22 +509,13 @@ def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: b
                     })
                 hooks.span.log(
                     input=sent_input,
+                    output=output,
                     metrics=metrics,
-                    metadata={"est_cost_usd": run.get("est_cost_usd"), "model": run.get("model"), "grading_seconds": graded.get("grading_seconds")},
+                    metadata={"est_cost_usd": run.get("est_cost_usd"), "model": run.get("model"), "grading_seconds": secs},
                 )
             except Exception:
                 pass
-        return {
-            "answer": run.get("answer", ""),
-            "tools_used": [c["tool"] for c in run.get("tool_calls") or []],
-            "tool_calls": run.get("tool_calls") or [],
-            "error": run.get("error", ""),
-            "seconds": run.get("seconds"),
-            "tokens": run.get("tokens"),
-            "est_cost_usd": run.get("est_cost_usd"),
-            "tables_intact": run.get("tables_intact", True),
-            "grading_seconds": graded.get("grading_seconds"),
-        }
+        return output
 
     def as_score(name, check):
         if check is None:
@@ -509,17 +541,17 @@ def _run_braintrust(dataset_name, grade_one, grades, all_cases, saved, hosted: b
             return None
         return Score(name="verdict", score=1.0 if label == "PASS" else 0.0, metadata={"verdict": label})
 
-    judge_key = _judge_key()
+    def from_hosted(name):
+        def inner(input, output, expected, **_):
+            return _hosted_score(name, (hosted_results.get(input["case_id"]) or {}).get(name))
+        inner.__name__ = name
+        return inner
+
     judge_model = f"braintrust/{models.PLATFORM_JUDGES[judge_key]}"
     if hosted:
         print(f"Braintrust is grading with its own scorers and {judge_model}")
-        scores = [
-            braintrust.init_function(PROJECT, "tool-check"),
-            braintrust.init_function(PROJECT, "facts-check"),
-            braintrust.init_function(PROJECT, "policy-check"),
-            braintrust.init_function(PROJECT, f"ai-judge-{judge_key}"),
-            braintrust.init_function(PROJECT, "verdict"),
-        ]
+        scores = [from_hosted("tool_check"), from_hosted("facts_check"), from_hosted("policy_check"),
+                  from_hosted("ai_judge"), from_hosted("verdict")]
     else:
         scores = [tool_check, facts_check, policy_check, ai_judge, verdict]
 

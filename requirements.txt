@@ -6,6 +6,7 @@ openpyxl==3.1.5
 pypdf==7.0.1
 python-dotenv==1.2.4
 openai==3.50.0
+aws-bedrock-token-generator==1.1.0
 # Arize AX
 arize==8.64.0
 arize-otel==0.14.1

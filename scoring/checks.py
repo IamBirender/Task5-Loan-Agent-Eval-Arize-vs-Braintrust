@@ -25,7 +25,7 @@ from .rules import (  # re-exported: step 2 reads FACT, VERDICT, _norm and all_f
 
 def judge(case: dict, answer: str, calls: list[dict]) -> dict:
     # GPT-6 Sol, Luna, and Terra use the same checklist and S0-S10 labels as the uploaded platform judges.
-    on_platform_model = models.JUDGE_PROVIDER == "braintrust"
+    on_platform_model = models.is_gpt6_judge()
     prompt = same_prompt(case, answer, calls) if on_platform_model else local_prompt(case, answer, calls)
     text = ""
     for _attempt in range(3):

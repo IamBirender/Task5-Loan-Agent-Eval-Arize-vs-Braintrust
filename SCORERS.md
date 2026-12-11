@@ -43,7 +43,13 @@ python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --ariz
 python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust
 ```
 
-Each case is matched by `case_id` to the local case, so `policy_check` still sees forbidden values and limits. The per-case grading time is sent with the experiment output. Braintrust also writes it onto the span input, next to the question.
+Each case is matched by `case_id` to the local case, so `policy_check` still sees forbidden values and limits. The per-case grading time is sent on the experiment (`grading_seconds` on the task output; Braintrust also writes it on the span input next to the question). It is not a dataset column.
+
+The dataset itself only stores case fields:
+
+| Arize | Braintrust |
+|---|---|
+| `case_id`, `quality_gate`, `method`, `input`, `expected`, `guidelines`, `expected_tools` | `input.case_id`, `input.question`, `expected`, `metadata.quality_gate`, `metadata.method`, `metadata.guidelines`, `metadata.expected_tools` |
 
 Local files:
 
@@ -57,33 +63,42 @@ Local files:
 
 ## 2. Local judge, from the command line
 
-`scoring/checks.py` builds the checklist in `scoring/judge_text.py` and sends it to `JUDGE_PROVIDER`. The model returns JSON. The score is the share of requirements marked met, rounded to two decimals, plus a short reason.
+`scoring/checks.py` builds the checklist in `scoring/judge_text.py` and sends it to `JUDGE_PROVIDER`. GPT-6 Luna (and Sol / Terra) return an S0–S10 label, the same as the platform judges. Other local judges return JSON. The score is the share of requirements marked met, plus a short reason.
 
 | `JUDGE_PROVIDER` | Model |
 |---|---|
-| `bedrock` | Amazon Nova Pro, or `JUDGE_MODEL` |
+| `bedrock` | GPT-6 Luna (`us.openai.gpt-6-luna`). `JUDGE_MODEL` is `luna` (default), `sol`, `terra`, or a full Bedrock id. Nova still works if you set e.g. `us.amazon.nova-pro-v1:0` |
 | `anthropic` | `claude-sonnet-5-5`, or `JUDGE_MODEL` |
 | `groq` | `qwen/qwen3.8-27b`, or `JUDGE_MODEL` |
 | `ollama` | `nemotron-3-super`, or `JUDGE_MODEL` |
-| `braintrust` | GPT-6 through the Braintrust gateway. `JUDGE_MODEL` is `sol`, `luna`, `terra`, or a full id such as `gpt-6-sol` |
+| `braintrust` | GPT-6 through the Braintrust gateway. `JUDGE_MODEL` is `sol`, `luna`, `terra`, or a full id such as `gpt-6-luna` |
 | `dryrun` | The judge is not called. Every judged case scores 0 |
 
 `python check_models.py` must print that both the agent model and the judge answered before a real grade.
 
+On an EC2 Linux SSM session the instance role is the credential. No AWS access keys go in `.env`. Enable GPT-6 Luna in the Bedrock console, then:
+
+```
+export AWS_REGION=us-east-1
+python check_models.py
+```
+
+The judge line should print `bedrock / us.openai.gpt-6-luna`. The role needs `bedrock:InvokeModel` on `us.openai.gpt-6-luna` (or `global.openai.gpt-6-luna`) and on `arn:aws:bedrock:us-east-1:<account>:project/default`. Optional: `export AWS_BEARER_TOKEN_BEDROCK=<long-term Bedrock API key>` if the session has no instance role.
+
 Steps 4 and 5 call this judge once per saved case and log the score under `ai_judge`. To grade with GPT-6 Sol, Luna, or Terra on a dataset that is already uploaded:
 
 ```
-python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --judge sol
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --judge luna
 ```
 
-`luna` and `terra` are the other two. That command sets the judge to `braintrust/gpt-6-sol`, `braintrust/gpt-6-luna`, or `braintrust/gpt-6-terra` for this process. The gateway uses `BRAINTRUST_API_KEY`. The same choice can live in `.env`:
+`sol` and `terra` are the other two. With `JUDGE_PROVIDER=bedrock` that command calls `us.openai.gpt-6-luna` (or sol / `us.openai.gpt-6.1-terra`) in this process. With `JUDGE_PROVIDER=braintrust` it uses the Braintrust gateway. The same choice can live in `.env`:
 
 ```
-JUDGE_PROVIDER=braintrust
-JUDGE_MODEL=sol
+JUDGE_PROVIDER=bedrock
+JUDGE_MODEL=luna
 ```
 
-The judge and the agents stay on different models. With `JUDGE_PROVIDER=braintrust`, the agents stay on `MODEL_PROVIDER`.
+The judge and the agents stay on different models. Agents stay on `MODEL_PROVIDER` (Claude on Bedrock). The local Bedrock judge, Braintrust `ai-judge-luna`, and Arize `loan_ai_judge_luna` are all GPT-6 Luna.
 
 ---
 
@@ -97,7 +112,7 @@ Steps 4 and 5, and `upload_scorers.py experiment`, write the local scores onto a
 2. Go to **Datasets**.
 3. Open `loan-agent-test-cases-v1`, `loan-agent-test-cases-73`, or `loan-agent-test-cases-<case set>`.
 4. Open **Experiment Analysis** and the experiment from this run.
-5. Read `tool_check`, `facts_check`, `policy_check`, `ai_judge`, and `verdict`. Empty means that check did not apply. `ai_judge` includes the reason. `grading_seconds` is on the task output.
+5. Read `tool_check`, `facts_check`, `policy_check`, `ai_judge`, and `verdict`. Empty means that check did not apply. `ai_judge` includes the reason. `grading_seconds` is on the experiment task output.
 
 Live agent steps, when you passed `--trace`, are under **Traces**, project `loan-agents`.
 
@@ -106,7 +121,7 @@ Live agent steps, when you passed `--trace`, are under **Traces**, project `loan
 1. Open project **loan-agents**.
 2. Open **Experiments** and the experiment from this run.
 3. Read the same five scores. The judge reason is the `ai_judge` metadata.
-4. Open a row to see `grading_seconds` on the input, next to `question`.
+4. Open a row to see `grading_seconds` on the experiment input, next to `question`, and on the task output. It is not stored on the dataset.
 
 Live agent steps are under **Logs**.
 
@@ -212,7 +227,7 @@ If that id is unset, upload uses the space default LLM integration. Without eith
 
 OpenAI Decision Judge in Arize only supports `gpt-6-luna`, and Decision Judge cannot run on experiments. The uploaded Arize judges are LLM template evaluators so they can sit next to the code checks on a dataset experiment.
 
-`--judge sol` grades in this process with `braintrust/gpt-6-sol` and the same S0–S10 checklist the uploaded judge uses. `--judge sol --hosted` sends that grade to the uploaded Braintrust judge `ai-judge-sol` instead. Luna and Terra work the same way. The saved scorer is also what a run started in the Braintrust UI uses.
+`--judge luna` grades in this process with Bedrock `us.openai.gpt-6-luna` (or the Braintrust gateway if `JUDGE_PROVIDER=braintrust`) and the same S0–S10 checklist the uploaded judge uses. `--judge luna --hosted` sends that grade to the uploaded Braintrust judge `ai-judge-luna` instead. Sol and Terra work the same way. The saved scorer is also what a run started in the Braintrust UI uses.
 
 ---
 
@@ -263,18 +278,18 @@ The agent answers stay the ones step 3 saved. Both grades use the same GPT-6 mod
 
 ```
 python upload_scorers.py upload --braintrust
-python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol
-python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge sol --hosted
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge luna
+python upload_scorers.py experiment --dataset loan-agent-test-cases-set07 --braintrust --judge luna --hosted
 ```
 
 | | Local command | Platform command |
 |---|---|---|
-| Judge model | `braintrust/gpt-6-sol` | `ai-judge-sol` on Braintrust, same model |
+| Judge model | `us.openai.gpt-6-luna` on Bedrock (or `braintrust/gpt-6-luna`) | `ai-judge-luna` on Braintrust, same GPT-6 Luna |
 | Code checks | run in this process, with the full local case | run on Braintrust, with the dataset row |
 | Scores file | `braintrust_scores.json` | `braintrust_hosted_scores.json` |
 | Experiment name | ends in `-local` | ends in `-platform` |
 
-Repeat with `--judge luna` and `--judge terra` for the other two models. Run one model at a time so each pair is the same model.
+Repeat with `--judge sol` and `--judge terra` for the other two models. Run one model at a time so each pair is the same model.
 
 On Arize, omit `--hosted` to grade in this process with the same Sol, Luna, or Terra checklist. `--arize --judge luna --hosted` replays the saved answers, then runs `loan_tool_check`, `loan_facts_check`, `loan_policy_check`, `loan_verdict`, and `loan_ai_judge_luna` on that experiment. Map the columns in section 7 if you start the same evaluators from the UI.
 
@@ -300,7 +315,7 @@ The scores will not be copies of each other. The platform row does not carry for
 | What you see | What to do |
 |---|---|
 | `No saved answers` | Run `python step3_run_agents.py` for this provider and case set |
-| Dataset was not found | The name must already exist. `experiment` does not create one. Step 4 or step 5 creates it |
+| Dataset was not found | Step 4, step 5, and `experiment` create it with case fields only if it is missing. Delete a dirty dataset in the product first, then run again |
 | No `case_id` overlap | The dataset and the local case set disagree. Use `--dataset loan-agent-test-cases-set07` for that set |
 | Arize code upload fails | Read the printed SDK or REST body. `401 invalid API key` means `ARIZE_API_KEY` is not a User API Key from Settings → Account Settings → API Keys. `evaluate must accept **kwargs` is a 400 from the class signature. `Invalid input` is validation, not Enterprise. A successful `loan_upload_probe` means the space accepts custom code and the loan_* class is the problem. The files in `scoring/export/` are still there |
 | Arize judges are skipped | Set `ARIZE_AI_INTEGRATION_ID` to the OpenAI integration in that space, or leave it unset and the upload uses the space default LLM integration |
@@ -308,5 +323,6 @@ The scores will not be copies of each other. The platform row does not carry for
 | Braintrust upload 401 / Invalid API Key | `BRAINTRUST_API_KEY` is expired, revoked, or not a Braintrust API key. Create one at braintrust.dev → Settings → API keys |
 | `attempted relative import` / `scoring.platform` during Braintrust push | The push must run as `python -m scoring.push_braintrust` from the repo root so stdlib `platform` is not shadowed |
 | Platform `policy_check` is empty on most rows | Those dataset rows have no forbidden values or limits. Grade with `experiment` when those rules must run |
-| Platform `verdict` says `needs_ai_judge` | Add `ai-judge-sol` (or Luna or Terra) on that UI experiment, or grade with `experiment --judge sol` |
+| Platform `verdict` says `needs_ai_judge` | Add `ai-judge-luna` (or Sol or Terra) on that UI experiment, or grade with `experiment --judge luna` |
+| `check_models.py` fails on `JUDGE_PROVIDER=bedrock` with Luna | Enable GPT-6 Luna in Bedrock. The id is `us.openai.gpt-6-luna`. The instance role needs `bedrock:InvokeModel` on that profile and on `project/default`. `AWS_REGION=us-east-1` |
 | `check_models.py` fails on `JUDGE_PROVIDER=braintrust` | The gateway id is `braintrust/gpt-6-sol`, `braintrust/gpt-6-luna`, or `braintrust/gpt-6-terra`, and `BRAINTRUST_API_KEY` is set |

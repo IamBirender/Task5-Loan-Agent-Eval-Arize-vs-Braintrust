@@ -4,7 +4,7 @@ What it does in Braintrust (project "loan-agents"):
   1. Uploads the test cases (60 from the spreadsheet + our G9-G20 cases) as a Braintrust Dataset (re-running updates the same records, by case id).
   2. Runs a Braintrust Eval (an "experiment"): the task hands over the saved answer from step 3 and Braintrust
      runs the same 4 scorers as Arize (tool_check, facts_check, ai_judge, verdict).
-     The time spent grading that case is sent inside the input, next to the question.
+     The time spent grading that case is sent on the experiment input and output, not on the dataset.
   3. Optional --trace N: re-runs N cases live with Braintrust tracing on (OpenTelemetry), so the agent's
      step-by-step trace shows in the project's Logs.
 Needs BRAINTRUST_API_KEY in .env.
@@ -21,7 +21,7 @@ import braintrust
 from braintrust import Score
 
 from loan_agents import data, models, runner
-from scoring import cases, runs
+from scoring import cases, datasets, runs
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--trace", type=int, default=0, help="also re-run this many cases live with Braintrust tracing")
@@ -94,23 +94,14 @@ def verdict(input, output, expected, **_):
 
 
 # ---- 1. Dataset ----
-# Grade first so grading_seconds is known before the input records are sent.
+# Grade first so grading_seconds is on the experiment. Dataset rows are case fields only.
 t0 = time.time()
 for cid in SAVED:
     if cid in ALL:
         grades({"case_id": cid})
-dataset = braintrust.init_dataset(project=PROJECT, name=DATASET)
-for c in ALL.values():
-    graded = GRADES.get(c["id"])
-    dataset.insert(id=c["id"], input={"case_id": c["id"], "question": c["input"],
-                                      "grading_seconds": None if graded is None else graded["grading_seconds"]},
-                   expected=c["expected"],
-                   metadata={"quality_gate": c["gate"], "agent": c["agent"], "method": c["method"],
-                             "guidelines": c["guidelines"], "expected_tools": c["expected_tools"]})
-dataset.flush()
-print(f"Braintrust dataset {DATASET}: {len(ALL)} cases")
+dataset = datasets.ensure_braintrust(DATASET, list(ALL.values()))
 
-result = braintrust.Eval(PROJECT, data=[r for r in dataset if r["input"]["case_id"] in SAVED], task=task,
+result = braintrust.Eval(PROJECT, data=[row for row in (datasets.braintrust_eval_row(r) for r in dataset) if row and row["input"]["case_id"] in SAVED], task=task,
                          scores=[tool_check, facts_check, policy_check, ai_judge, verdict], max_concurrency=1,
                          experiment_name=f"{models.AGENT_VERSION}{'-' + data.CASE_SET if data.CASE_SET else ''}-{models.PROVIDER}-{models.agent_model_name()}-{time.strftime('%Y%m%d-%H%M')}",
                          metadata={"agent_model": models.agent_model_name(), "judge_model": models.JUDGE_MODEL})

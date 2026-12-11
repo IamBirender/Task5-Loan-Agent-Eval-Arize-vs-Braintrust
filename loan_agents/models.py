@@ -3,16 +3,16 @@
   MODEL_PROVIDER=groq       local test run  -> Groq free tier, model openai/gpt-oss-120b (no card needed)
   MODEL_PROVIDER=ollama     local test run  -> Ollama cloud (needs paid usage credits since late October 2026)
   MODEL_PROVIDER=bedrock    full run        -> Claude on Amazon Bedrock, e.g. in the AWS Builder Center sandbox
-                                               (default us.anthropic.claude-sonnet-4-6; judge: JUDGE_PROVIDER=bedrock, Amazon Nova Pro)
+                                               (default us.anthropic.claude-sonnet-4-6; judge: GPT-6 Luna)
   MODEL_PROVIDER=anthropic  full run        -> Claude through an Anthropic API key (default claude-opus-5-5)
   MODEL_PROVIDER=dryrun     wiring test     -> no model is called (checks the Arize / Braintrust connections for free)
 
 The judge is always a DIFFERENT model from the agents, so no model grades its own answers.
-  JUDGE_PROVIDER=groq (default) with JUDGE_MODEL=qwen/qwen3.8-27b, JUDGE_PROVIDER=bedrock (Amazon Nova Pro),
-  JUDGE_PROVIDER=anthropic (claude-sonnet-5-5, when the agents run on claude-opus-5-5) or JUDGE_PROVIDER=ollama.
-  JUDGE_PROVIDER=braintrust uses GPT-6 Sol, Luna, or Terra through the Braintrust gateway
-  (JUDGE_MODEL=sol, luna, terra, or a full id such as gpt-6-sol).
+  JUDGE_PROVIDER=bedrock uses GPT-6 Sol, Luna, or Terra on Amazon Bedrock (default luna -> us.openai.gpt-6-luna).
+  JUDGE_PROVIDER=braintrust uses the same GPT-6 ids through the Braintrust gateway.
+  JUDGE_PROVIDER=anthropic (claude-sonnet-5-5), groq, or ollama are the other local options.
 """
+import json
 import os
 from pathlib import Path
 
@@ -26,15 +26,21 @@ PROVIDER = os.getenv("MODEL_PROVIDER", "groq").lower()
 JUDGE_PROVIDER = os.getenv("JUDGE_PROVIDER", "groq").lower()
 # Same three ids as scoring/judge_text.py. Kept here so this module does not import scoring.
 PLATFORM_JUDGES = {"sol": "gpt-6-sol", "luna": "gpt-6-luna", "terra": "gpt-6-terra"}
+# Bedrock Runtime cross-Region ids. Terra on Bedrock is GPT-6.1 Terra.
+BEDROCK_GPT6 = {
+    "sol": "us.openai.gpt-6-sol",
+    "luna": "us.openai.gpt-6-luna",
+    "terra": "us.openai.gpt-6.1-terra",
+}
 
 # Services that speak the OpenAI format: base address, key, default agent model, default judge model
 OPENAI_STYLE = {
     "groq": ("https://api.groq.com/openai/v1", os.getenv("GROQ_API_KEY", ""), "openai/gpt-oss-120b", "qwen/qwen3.8-27b"),
     "ollama": ("https://ollama.com/v1", os.getenv("OLLAMA_API_KEY") or os.getenv("Ollam_api_key", ""), "gpt-oss:120b", "nemotron-3-super"),
 }
-# Amazon Bedrock (AWS Builder Center sandbox): Claude for the agents, a non-Claude model (Amazon Nova) for the judge
+# Amazon Bedrock: Claude for the agents, GPT-6 Luna for the judge (same model the platforms use)
 BEDROCK_REGION = os.getenv("AWS_REGION", "us-east-1")
-BEDROCK_DEFAULTS = (os.getenv("BEDROCK_MODEL", "us.anthropic.claude-sonnet-4-6"), "us.amazon.nova-pro-v1:0")
+BEDROCK_DEFAULTS = (os.getenv("BEDROCK_MODEL", "us.anthropic.claude-sonnet-4-6"), BEDROCK_GPT6["luna"])
 
 AGENT_MODEL = os.getenv("AGENT_MODEL") or {"anthropic": os.getenv("CLAUDE_MODEL", "claude-opus-5-5"),
                                            "bedrock": BEDROCK_DEFAULTS[0], "dryrun": "none (dry run)"}.get(
@@ -42,23 +48,41 @@ AGENT_MODEL = os.getenv("AGENT_MODEL") or {"anthropic": os.getenv("CLAUDE_MODEL"
 AGENT_VERSION = os.getenv("AGENT_VERSION", "v3")   # v1 first sandbox run, v2 after the review fixes, v3 + G9-G20 cases
 
 
-def _gpt6_judge(raw: str) -> str | None:
-    """sol, luna, terra, or gpt-6-* means the Braintrust gateway model, not a Bedrock model."""
+def gpt6_judge_key(raw: str | None = None) -> str | None:
+    """sol, luna, or terra if this id is a GPT-6 platform judge, else None."""
+    if raw is None:
+        raw = globals().get("JUDGE_MODEL") or os.getenv("JUDGE_MODEL") or ""
     token = raw.strip().lower().split("/")[-1]
     if token in PLATFORM_JUDGES:
-        return PLATFORM_JUDGES[token]
-    if token in PLATFORM_JUDGES.values():
         return token
+    for key, model in PLATFORM_JUDGES.items():
+        if token == model or token.endswith(f"gpt-6-{key}") or token.endswith(f"gpt-6.1-{key}"):
+            return key
     return None
 
 
+def is_gpt6_judge() -> bool:
+    return gpt6_judge_key(JUDGE_MODEL) is not None
+
+
+def _bedrock_openai_id(key: str, raw: str) -> str:
+    if "openai." in raw.lower():
+        return raw
+    return BEDROCK_GPT6[key]
+
+
 _asked = (os.getenv("JUDGE_MODEL") or "").strip()
-_gpt6 = _gpt6_judge(_asked)
-if JUDGE_PROVIDER == "braintrust" or _gpt6:
+_gpt6_key = gpt6_judge_key(_asked)
+if JUDGE_PROVIDER == "bedrock":
+    if _gpt6_key:
+        JUDGE_MODEL = _bedrock_openai_id(_gpt6_key, _asked)
+    else:
+        JUDGE_MODEL = _asked or BEDROCK_GPT6["luna"]
+elif JUDGE_PROVIDER == "braintrust" or _gpt6_key:
     JUDGE_PROVIDER = "braintrust"
-    JUDGE_MODEL = _gpt6 or PLATFORM_JUDGES["sol"]
+    JUDGE_MODEL = PLATFORM_JUDGES[_gpt6_key or "luna"]
 else:
-    JUDGE_MODEL = _asked or {"bedrock": BEDROCK_DEFAULTS[1], "anthropic": "claude-sonnet-5-5"}.get(
+    JUDGE_MODEL = _asked or {"anthropic": "claude-sonnet-5-5"}.get(
         JUDGE_PROVIDER) or OPENAI_STYLE[JUDGE_PROVIDER][3]
 
 
@@ -99,6 +123,37 @@ def agent_model():
     return OpenAIModel(client_args={"base_url": base_url, "api_key": key}, model_id=AGENT_MODEL, params={"temperature": 0})
 
 
+def _bedrock_bearer() -> str:
+    token = os.getenv("AWS_BEARER_TOKEN_BEDROCK") or os.getenv("BEDROCK_API_KEY")
+    if token:
+        return token
+    from aws_bedrock_token_generator import provide_token
+    return provide_token(region=BEDROCK_REGION)
+
+
+def _bedrock_openai_complete(prompt: str) -> str:
+    """GPT-6 on Bedrock uses Chat Completions, not Converse. IAM on EC2 mints the bearer token."""
+    payload = {"messages": [{"role": "user", "content": prompt}], "max_completion_tokens": 2000}
+    try:
+        token = _bedrock_bearer()
+    except ImportError:
+        import boto3
+        response = boto3.client("bedrock-runtime", region_name=BEDROCK_REGION).invoke_model(
+            modelId=JUDGE_MODEL, body=json.dumps(payload))
+        parsed = json.loads(response["body"].read())
+        return ((parsed.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    from openai import OpenAI
+    reply = OpenAI(
+        base_url=f"https://bedrock-runtime.{BEDROCK_REGION}.amazonaws.com/openai/v1",
+        api_key=token,
+    ).chat.completions.create(
+        model=JUDGE_MODEL,
+        messages=payload["messages"],
+        max_completion_tokens=2000,
+    )
+    return reply.choices[0].message.content or ""
+
+
 def judge_complete(prompt: str) -> str:
     """Send one prompt to the judge model and return its text reply. Both Arize and Braintrust use it."""
     if JUDGE_PROVIDER == "braintrust":
@@ -109,6 +164,8 @@ def judge_complete(prompt: str) -> str:
             model=model, messages=[{"role": "user", "content": prompt}], max_completion_tokens=2000)
         return reply.choices[0].message.content or ""
     if JUDGE_PROVIDER == "bedrock":
+        if "openai." in JUDGE_MODEL:
+            return _bedrock_openai_complete(prompt)
         import boto3
         reply = boto3.client("bedrock-runtime", region_name=BEDROCK_REGION).converse(
             modelId=JUDGE_MODEL, messages=[{"role": "user", "content": [{"text": prompt}]}],
