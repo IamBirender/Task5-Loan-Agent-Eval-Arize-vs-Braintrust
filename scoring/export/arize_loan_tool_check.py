@@ -155,7 +155,7 @@ class LoanToolCheck(CodeEvaluator):
                 if agent.get("error"):
                     label = "FAIL"
                 elif facts is None and kind not in ("Metric", "Human review") and policy_ok and tool_ok:
-                    return EvaluationResult(score=0.0, label="needs_ai_judge", explanation="Code checks do not decide this case.")
+                    return EvaluationResult(score=None, label="needs_ai_judge", explanation="Code checks do not decide this case.")
                 elif policy is not None and policy["score"] < 1.0:
                     label = "FAIL"
                 elif kind == "Human review":
@@ -168,12 +168,12 @@ class LoanToolCheck(CodeEvaluator):
                     label = "PASS" if facts["score"] >= 0.8 else "FAIL"
                 else:
                     label = "PASS"
-                score = 1.0 if label == "PASS" else 0.0
+                score = {"PASS": 1.0, "FAIL": 0.0}.get(label)
                 return EvaluationResult(score=score, label=label, explanation="case verdict " + label)
             else:
                 check = None
             if check is None:
-                return EvaluationResult(score=0.0, label="not_applicable", explanation=which + " does not apply to this case")
+                return EvaluationResult(score=None, label="not_applicable", explanation=which + " does not apply to this case")
             detail = {key: value for key, value in check.items() if key != "score"}
             label = "pass" if check["score"] >= 0.8 else "fail"
             return EvaluationResult(score=check["score"], label=label, explanation=json.dumps(detail)[:1000])
