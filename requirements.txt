@@ -10,5 +10,6 @@ openai==3.50.0
 arize==8.64.0
 arize-otel==0.14.1
 openinference-instrumentation-strands-agents==0.1.19
-# Braintrust
-braintrust==0.50.0
+# Braintrust. [cli] is uv + the push extras. autoevals is bundled into hosted scorers.
+braintrust[cli]==0.50.0
+autoevals==0.6.1
