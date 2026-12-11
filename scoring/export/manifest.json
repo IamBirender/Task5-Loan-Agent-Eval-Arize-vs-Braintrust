@@ -6,12 +6,7 @@
    "class_name": "ToolCheck",
    "description": "Did the agent call the tools the case expects?",
    "variables": [
-    "output",
-    "quality_gate",
-    "method",
-    "expected",
-    "guidelines",
-    "expected_tools"
+    "output"
    ],
    "file": "scoring/export/arize_tool_check.py"
   },
@@ -20,12 +15,7 @@
    "class_name": "FactsCheck",
    "description": "Are the exact figures from the expected answer in the reply?",
    "variables": [
-    "output",
-    "quality_gate",
-    "method",
-    "expected",
-    "guidelines",
-    "expected_tools"
+    "output"
    ],
    "file": "scoring/export/arize_facts_check.py"
   },
@@ -34,12 +24,7 @@
    "class_name": "PolicyCheck",
    "description": "Forbidden values, unchanged data tables, and the case time, token, and cost limits.",
    "variables": [
-    "output",
-    "quality_gate",
-    "method",
-    "expected",
-    "guidelines",
-    "expected_tools"
+    "output"
    ],
    "file": "scoring/export/arize_policy_check.py"
   },
@@ -48,12 +33,7 @@
    "class_name": "Verdict",
    "description": "PASS, FAIL, or REVIEW from the code checks. Cases that need the AI judge are left unscored.",
    "variables": [
-    "output",
-    "quality_gate",
-    "method",
-    "expected",
-    "guidelines",
-    "expected_tools"
+    "output"
    ],
    "file": "scoring/export/arize_verdict.py"
   }

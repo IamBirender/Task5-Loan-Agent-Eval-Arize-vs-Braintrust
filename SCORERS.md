@@ -171,18 +171,9 @@ Upload first. Then the library shows the four checks.
 
 1. Open **Evaluators**.
 2. Open `tool_check`, `facts_check`, `policy_check`, or `verdict`.
-3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes the columns below and no other arguments.
+3. The code box is the exported class. The imports box is `scoring/export/arize_imports.py`. `evaluate` takes `output`, `dataset_row`, and `**kwargs`. Only `output` is a mapped variable.
 4. Add the evaluator to a dataset experiment or an eval task.
-5. Map every argument. `guidelines` and `expected_tools` may be JSON strings.
-
-| Argument | Map to |
-|---|---|
-| `output` | the task output (`answer`, `tool_calls` or `tools_used`) |
-| `quality_gate` | `quality_gate` |
-| `method` | `method` |
-| `expected` | `expected` |
-| `guidelines` | `guidelines` |
-| `expected_tools` | `expected_tools` |
+5. Map `output` to the task output (`answer`, and `tool_calls` or `tools_used`). Do not map `dataset_row`. The row already carries `quality_gate`, `method`, `expected`, `guidelines`, and `expected_tools`. `guidelines` and `expected_tools` may be JSON strings.
 
 A new version in either product is created by running `upload` again. That replaces the current version and keeps the same name.
 

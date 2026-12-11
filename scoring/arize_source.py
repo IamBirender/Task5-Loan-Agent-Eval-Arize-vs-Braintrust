@@ -1,8 +1,8 @@
 """Arize custom-code evaluators.
 
-Arize rejects the upload when `variables` is not exactly the named arguments of
-`evaluate`. `dataset_row` counts as one of those arguments, so this class does
-not take it. The arguments below are the dataset columns and the task output.
+The documented class takes output, dataset_row, and **kwargs.
+dataset_row and kwargs are not mapped columns, so variables is ["output"].
+The case fields are read from dataset_row.
 """
 import ast
 from pathlib import Path
@@ -14,14 +14,7 @@ IMPORTS = "\n".join([
     "from arize.experimental.datasets.experiments.evaluators.base import CodeEvaluator, EvaluationResult",
     "",
 ])
-VARIABLES = (
-    "output",
-    "quality_gate",
-    "method",
-    "expected",
-    "guidelines",
-    "expected_tools",
-)
+VARIABLES = ("output",)
 EVALUATORS = (
     ("tool_check", "ToolCheck", "tool_check", "Did the agent call the tools the case expects?"),
     ("facts_check", "FactsCheck", "facts_check", "Are the exact figures from the expected answer in the reply?"),
@@ -31,8 +24,36 @@ EVALUATORS = (
 
 _CLASS = '''
 class __CLASS__(CodeEvaluator):
-    def evaluate(self, *, __PARAMS__):
+    def evaluate(self, *, output=None, dataset_row=None, **kwargs):
         which = "__WHICH__"
+        row = dataset_row if isinstance(dataset_row, dict) else {}
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        gate = ""
+        kind = ""
+        expected_text = ""
+        loaded_guidelines = None
+        loaded_tools = None
+        for source in (row, meta):
+            if not gate:
+                value = source.get("quality_gate")
+                if not isinstance(value, str) or not value:
+                    value = source.get("gate")
+                if isinstance(value, str):
+                    gate = value
+            if not kind:
+                value = source.get("method")
+                if isinstance(value, str):
+                    kind = value
+            if not expected_text:
+                value = source.get("expected")
+                if isinstance(value, str):
+                    expected_text = value
+            if loaded_guidelines is None and "guidelines" in source:
+                loaded_guidelines = source.get("guidelines")
+            if loaded_tools is None and "expected_tools" in source:
+                loaded_tools = source.get("expected_tools")
+        if output is None:
+            output = row.get("output")
         agent = output
         if isinstance(agent, str):
             try:
@@ -54,12 +75,8 @@ class __CLASS__(CodeEvaluator):
                 names.append(item.get("tool") or item.get("name") or "")
         used = sorted(set(name[6:] if name.startswith("agent:") else name for name in names))
 
-        gate = quality_gate if isinstance(quality_gate, str) else ""
         gate_code = gate.split()[0] if gate else ""
-        kind = method if isinstance(method, str) else ""
-        expected_text = expected if isinstance(expected, str) else ""
 
-        loaded_guidelines = guidelines
         if isinstance(loaded_guidelines, str):
             try:
                 loaded_guidelines = json.loads(loaded_guidelines)
@@ -69,7 +86,6 @@ class __CLASS__(CodeEvaluator):
             loaded_guidelines = []
         guideline_lines = [item for item in loaded_guidelines if isinstance(item, str)]
 
-        loaded_tools = expected_tools
         if isinstance(loaded_tools, str):
             try:
                 loaded_tools = json.loads(loaded_tools)
@@ -188,22 +204,17 @@ class __CLASS__(CodeEvaluator):
 
 
 def code_for(class_name: str, which: str) -> str:
-    params = ", ".join(f"{name}=None" for name in VARIABLES)
-    code = (
-        _CLASS.replace("__CLASS__", class_name)
-        .replace("__PARAMS__", params)
-        .replace("__WHICH__", which)
-        .strip()
-        + "\n"
-    )
+    code = _CLASS.replace("__CLASS__", class_name).replace("__WHICH__", which).strip() + "\n"
     tree = ast.parse(code)
-    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))]
-    if [node.name for node in functions if isinstance(node, ast.FunctionDef)] != ["evaluate"]:
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+    if [node.name for node in functions] != ["evaluate"]:
         raise RuntimeError("the uploaded class must contain only evaluate")
     evaluate = functions[0]
     names = [arg.arg for arg in evaluate.args.kwonlyargs]
-    if names != list(VARIABLES):
-        raise RuntimeError(f"evaluate arguments {names} do not match {list(VARIABLES)}")
+    if names != ["output", "dataset_row"]:
+        raise RuntimeError(f"evaluate arguments {names} are not the documented signature")
+    if evaluate.args.kwarg is None or evaluate.args.kwarg.arg != "kwargs":
+        raise RuntimeError("evaluate must take **kwargs, and kwargs is not a mapped variable")
     return code
 
 

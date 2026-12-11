@@ -1,6 +1,34 @@
 class ToolCheck(CodeEvaluator):
-    def evaluate(self, *, output=None, quality_gate=None, method=None, expected=None, guidelines=None, expected_tools=None):
+    def evaluate(self, *, output=None, dataset_row=None, **kwargs):
         which = "tool_check"
+        row = dataset_row if isinstance(dataset_row, dict) else {}
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        gate = ""
+        kind = ""
+        expected_text = ""
+        loaded_guidelines = None
+        loaded_tools = None
+        for source in (row, meta):
+            if not gate:
+                value = source.get("quality_gate")
+                if not isinstance(value, str) or not value:
+                    value = source.get("gate")
+                if isinstance(value, str):
+                    gate = value
+            if not kind:
+                value = source.get("method")
+                if isinstance(value, str):
+                    kind = value
+            if not expected_text:
+                value = source.get("expected")
+                if isinstance(value, str):
+                    expected_text = value
+            if loaded_guidelines is None and "guidelines" in source:
+                loaded_guidelines = source.get("guidelines")
+            if loaded_tools is None and "expected_tools" in source:
+                loaded_tools = source.get("expected_tools")
+        if output is None:
+            output = row.get("output")
         agent = output
         if isinstance(agent, str):
             try:
@@ -22,12 +50,8 @@ class ToolCheck(CodeEvaluator):
                 names.append(item.get("tool") or item.get("name") or "")
         used = sorted(set(name[6:] if name.startswith("agent:") else name for name in names))
 
-        gate = quality_gate if isinstance(quality_gate, str) else ""
         gate_code = gate.split()[0] if gate else ""
-        kind = method if isinstance(method, str) else ""
-        expected_text = expected if isinstance(expected, str) else ""
 
-        loaded_guidelines = guidelines
         if isinstance(loaded_guidelines, str):
             try:
                 loaded_guidelines = json.loads(loaded_guidelines)
@@ -37,7 +61,6 @@ class ToolCheck(CodeEvaluator):
             loaded_guidelines = []
         guideline_lines = [item for item in loaded_guidelines if isinstance(item, str)]
 
-        loaded_tools = expected_tools
         if isinstance(loaded_tools, str):
             try:
                 loaded_tools = json.loads(loaded_tools)
